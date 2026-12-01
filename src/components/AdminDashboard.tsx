@@ -23,7 +23,8 @@ import {
   ShieldAlert,
   ThumbsUp,
   ThumbsDown,
-  Camera
+  Camera,
+  Cpu
 } from 'lucide-react';
 import { ExportDataModal } from './ExportDataModal';
 import { PieChart, PieChartSlice } from './PieChart';
@@ -89,9 +90,14 @@ interface DashboardStats {
   };
 }
 
-export const AdminDashboard: React.FC<{ onNavigateToAccounts?: () => void; onNavigateToDefects?: () => void }> = ({
+export const AdminDashboard: React.FC<{
+  onNavigateToAccounts?: () => void;
+  onNavigateToDefects?: () => void;
+  onOpenMachineManager?: () => void;
+}> = ({
   onNavigateToAccounts,
   onNavigateToDefects,
+  onOpenMachineManager,
 }) => {
   const { user, language, t } = useAuth();
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -339,6 +345,16 @@ export const AdminDashboard: React.FC<{ onNavigateToAccounts?: () => void; onNav
               <ImageIcon className="w-4 h-4" />
               <span>Export รูปภาพ</span>
             </button>
+
+            {onOpenMachineManager && (
+              <button
+                onClick={onOpenMachineManager}
+                className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-orange-300 border border-[#F37021]/40 rounded-xl text-xs font-bold transition shadow-md hover:scale-[1.02] active:scale-[0.98]"
+              >
+                <Cpu className="w-4 h-4 text-[#F37021]" />
+                <span>{language === 'th' ? 'จัดการเครื่องจักร (ASSY)' : 'Manage Machines (ASSY)'}</span>
+              </button>
+            )}
           </div>
         </div>
       )}

@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { questionTranslationsEn, categoryTranslationsEn, subcategoryTranslationsEn, methodTranslationsEn } from '../src/i18n/translations';
 import { MM_CHECKLIST_QUESTIONS, MOLD_CHECKLIST_QUESTIONS } from '../src/data/defaultChecklistTemplates';
+import { DEFAULT_ASSEMBLY_MACHINES } from '../src/data/defaultAssemblyMachines';
 
 export interface Env {
   DB: D1Database;
@@ -131,6 +132,68 @@ async function ensureDbColumns(db: any) {
   } catch (e) {}
 }
 
+async function ensureMachinesTable(db: any) {
+  await db.prepare(`
+    CREATE TABLE IF NOT EXISTS system_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      description TEXT,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `).run();
+
+  await db.prepare(`
+    CREATE TABLE IF NOT EXISTS department_machines (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      department_code TEXT NOT NULL,
+      mc_line TEXT NOT NULL,
+      machine_name TEXT DEFAULT '',
+      area_zone TEXT NOT NULL,
+      sort_order INTEGER DEFAULT 0,
+      is_active INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `).run();
+
+  try {
+    await db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_machines_dept_zone ON department_machines(department_code, area_zone, sort_order)'
+    ).run();
+  } catch (e) {}
+
+  const seededRow: any = await db.prepare(
+    "SELECT value FROM system_settings WHERE key = 'assy_machines_seeded'"
+  ).first();
+
+  if (!seededRow) {
+    const existingCount: any = await db.prepare(
+      "SELECT COUNT(*) as cnt FROM department_machines WHERE department_code = 'ASSY'"
+    ).first();
+
+    if (!existingCount || existingCount.cnt === 0) {
+      const insertStmt = db.prepare(`
+        INSERT INTO department_machines (department_code, mc_line, machine_name, area_zone, sort_order, is_active)
+        VALUES (?, ?, ?, ?, ?, 1)
+      `);
+      const chunkSize = 45;
+      for (let i = 0; i < DEFAULT_ASSEMBLY_MACHINES.length; i += chunkSize) {
+        const chunk = DEFAULT_ASSEMBLY_MACHINES.slice(i, i + chunkSize);
+        await db.batch(
+          chunk.map((m) =>
+            insertStmt.bind(m.department_code, m.mc_line, m.machine_name, m.area_zone, m.sort_order)
+          )
+        );
+      }
+    }
+
+    await db.prepare(`
+      INSERT OR REPLACE INTO system_settings (key, value, description, updated_at)
+      VALUES ('assy_machines_seeded', '1', 'Initial ASSY machine list seeded', CURRENT_TIMESTAMP)
+    `).run();
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -228,6 +291,7 @@ export default {
 
         // Ensure defect tracking columns exist in inspection_items
         await ensureDbColumns(env.DB);
+        await ensureMachinesTable(env.DB);
 
         // Ensure 'useradmin'
         await env.DB.prepare(`
@@ -664,6 +728,178 @@ export default {
         ORDER BY d.code ASC
       `).all();
       return jsonResponse(results);
+    }
+
+    // Department Machines: List (with zones) & Create
+    if (url.pathname === '/api/machines') {
+      try {
+        await ensureMachinesTable(env.DB);
+      } catch (e) {
+        console.error('ensureMachinesTable error:', e);
+      }
+
+      if (request.method === 'GET') {
+        try {
+          const deptCode = (url.searchParams.get('department') || 'ASSY').trim().toUpperCase();
+          const zone = (url.searchParams.get('zone') || '').trim();
+          const includeInactive = url.searchParams.get('includeInactive') === 'true';
+
+          let sql = `
+            SELECT id, department_code, mc_line, machine_name, area_zone, sort_order, is_active, created_at, updated_at
+            FROM department_machines
+            WHERE department_code = ?
+          `;
+          const params: any[] = [deptCode];
+          if (!includeInactive) sql += ' AND is_active = 1';
+          if (zone) {
+            sql += ' AND area_zone = ?';
+            params.push(zone);
+          }
+          sql += ' ORDER BY sort_order ASC, id ASC';
+
+          const { results: machines } = await env.DB.prepare(sql).bind(...params).all();
+          const { results: zoneRows } = await env.DB.prepare(`
+            SELECT area_zone
+            FROM department_machines
+            WHERE department_code = ? ${includeInactive ? '' : 'AND is_active = 1'}
+            GROUP BY area_zone
+            ORDER BY MIN(sort_order) ASC, MIN(id) ASC
+          `).bind(deptCode).all();
+
+          return jsonResponse({
+            departmentCode: deptCode,
+            zones: (zoneRows || []).map((z: any) => z.area_zone),
+            machines: machines || [],
+          });
+        } catch (err: any) {
+          return jsonResponse({ error: 'Failed to load machines: ' + err.message }, 500);
+        }
+      }
+
+      if (request.method === 'POST') {
+        if (!currentUser || (currentUser.role !== 'superadmin' && currentUser.role !== 'admin')) {
+          return jsonResponse({ error: 'Forbidden: Admin or Superadmin access required' }, 403);
+        }
+        try {
+          const body: any = await request.json();
+          const deptCode = String(body.departmentCode || body.department_code || 'ASSY').trim().toUpperCase();
+          const mcLine = String(body.mcLine ?? body.mc_line ?? '').trim();
+          const machineName = String(body.machineName ?? body.machine_name ?? '').trim();
+          const areaZone = String(body.areaZone ?? body.area_zone ?? '').trim();
+
+          if (!mcLine || !areaZone) {
+            return jsonResponse({ error: 'กรุณาระบุรหัสเครื่องจักร (MC/Line) และ Zone (Area)' }, 400);
+          }
+
+          let sortOrder = parseInt(String(body.sortOrder ?? body.sort_order ?? ''), 10);
+          if (isNaN(sortOrder) || sortOrder <= 0) {
+            const maxRow: any = await env.DB.prepare(
+              'SELECT MAX(sort_order) as max_order FROM department_machines WHERE department_code = ?'
+            ).bind(deptCode).first();
+            sortOrder = (maxRow?.max_order || 0) + 1;
+          }
+
+          const insertRes = await env.DB.prepare(`
+            INSERT INTO department_machines (department_code, mc_line, machine_name, area_zone, sort_order, is_active, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+          `).bind(deptCode, mcLine, machineName, areaZone, sortOrder).run();
+
+          const createdId = insertRes.meta?.last_row_id;
+          const created = await env.DB.prepare('SELECT * FROM department_machines WHERE id = ?').bind(createdId).first();
+
+          return jsonResponse({
+            success: true,
+            message: 'เพิ่มรายการเครื่องจักรเรียบร้อยแล้ว',
+            id: createdId,
+            machine: created,
+          }, 201);
+        } catch (err: any) {
+          return jsonResponse({ error: 'Failed to create machine: ' + err.message }, 500);
+        }
+      }
+    }
+
+    // Department Machines: Update & Delete
+    if (url.pathname.match(/^\/api\/machines\/\d+$/)) {
+      try {
+        await ensureMachinesTable(env.DB);
+      } catch (e) {}
+
+      if (!currentUser || (currentUser.role !== 'superadmin' && currentUser.role !== 'admin')) {
+        return jsonResponse({ error: 'Forbidden: Admin or Superadmin access required' }, 403);
+      }
+
+      const machineId = parseInt(url.pathname.split('/')[3], 10);
+
+      if (request.method === 'PUT') {
+        try {
+          const existing: any = await env.DB.prepare('SELECT * FROM department_machines WHERE id = ?').bind(machineId).first();
+          if (!existing) {
+            return jsonResponse({ error: 'ไม่พบรายการเครื่องจักรนี้' }, 404);
+          }
+
+          const body: any = await request.json();
+          const deptCode = body.departmentCode !== undefined || body.department_code !== undefined
+            ? String(body.departmentCode ?? body.department_code).trim().toUpperCase()
+            : existing.department_code;
+          const mcLine = body.mcLine !== undefined || body.mc_line !== undefined
+            ? String(body.mcLine ?? body.mc_line).trim()
+            : existing.mc_line;
+          const machineName = body.machineName !== undefined || body.machine_name !== undefined
+            ? String(body.machineName ?? body.machine_name).trim()
+            : existing.machine_name;
+          const areaZone = body.areaZone !== undefined || body.area_zone !== undefined
+            ? String(body.areaZone ?? body.area_zone).trim()
+            : existing.area_zone;
+          const sortOrder = body.sortOrder !== undefined || body.sort_order !== undefined
+            ? parseInt(String(body.sortOrder ?? body.sort_order), 10) || existing.sort_order
+            : existing.sort_order;
+          const isActive = body.isActive !== undefined || body.is_active !== undefined
+            ? (body.isActive ?? body.is_active ? 1 : 0)
+            : existing.is_active;
+
+          if (!mcLine || !areaZone) {
+            return jsonResponse({ error: 'กรุณาระบุรหัสเครื่องจักร (MC/Line) และ Zone (Area)' }, 400);
+          }
+
+          await env.DB.prepare(`
+            UPDATE department_machines
+            SET department_code = ?,
+                mc_line = ?,
+                machine_name = ?,
+                area_zone = ?,
+                sort_order = ?,
+                is_active = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+          `).bind(deptCode, mcLine, machineName, areaZone, sortOrder, isActive, machineId).run();
+
+          const updated = await env.DB.prepare('SELECT * FROM department_machines WHERE id = ?').bind(machineId).first();
+          return jsonResponse({
+            success: true,
+            message: 'แก้ไขรายการเครื่องจักรเรียบร้อยแล้ว',
+            machine: updated,
+          });
+        } catch (err: any) {
+          return jsonResponse({ error: 'Failed to update machine: ' + err.message }, 500);
+        }
+      }
+
+      if (request.method === 'DELETE') {
+        try {
+          const existing: any = await env.DB.prepare('SELECT id FROM department_machines WHERE id = ?').bind(machineId).first();
+          if (!existing) {
+            return jsonResponse({ error: 'ไม่พบรายการเครื่องจักรนี้' }, 404);
+          }
+          await env.DB.prepare('DELETE FROM department_machines WHERE id = ?').bind(machineId).run();
+          return jsonResponse({
+            success: true,
+            message: 'ลบรายการเครื่องจักรเรียบร้อยแล้ว',
+          });
+        } catch (err: any) {
+          return jsonResponse({ error: 'Failed to delete machine: ' + err.message }, 500);
+        }
+      }
     }
 
     // Checklist Templates

@@ -17,6 +17,7 @@ import {
   Cloud,
   BarChart3,
   Sliders,
+  Cpu,
   Eye
 } from 'lucide-react';
 import { TELogo } from './TELogo';
@@ -29,6 +30,7 @@ interface NavbarProps {
   onOpenAccountInfo: () => void;
   onOpenNotifications: () => void;
   onOpenChecklistManager?: () => void;
+  onOpenMachineManager?: () => void;
   unreadNotificationsCount?: number;
 }
 
@@ -40,6 +42,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAccountInfo,
   onOpenNotifications,
   onOpenChecklistManager,
+  onOpenMachineManager,
   unreadNotificationsCount = 0,
 }) => {
   const { user, logout, loginAsGuest, language, toggleLanguage, t } = useAuth();
@@ -178,6 +181,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <Users className="w-4 h-4 shrink-0" />
                   <span>{language === 'th' ? 'จัดการสมาชิก' : 'Members'}</span>
                 </button>
+
+                {onOpenMachineManager && (
+                  <button
+                    onClick={onOpenMachineManager}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition bg-orange-950/60 hover:bg-orange-900/80 text-orange-300 hover:text-white border border-[#F37021]/40 shadow-xs"
+                    title={language === 'th' ? 'จัดการเครื่องจักรแผนก Assembly (Admin / Super Admin)' : 'Manage Assembly Machines (Admin / Super Admin)'}
+                  >
+                    <Cpu className="w-4 h-4 text-[#F37021] shrink-0" />
+                    <span>{language === 'th' ? 'เครื่องจักร' : 'Machines'}</span>
+                  </button>
+                )}
 
                 {isSuperAdmin && (
                   <button
@@ -351,6 +365,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <Users className="w-4 h-4 text-orange-400" />
                 <span className="text-[10px]">{language === 'th' ? 'สมาชิก' : 'Members'}</span>
               </button>
+              {onOpenMachineManager && (
+                <button
+                  onClick={onOpenMachineManager}
+                  className="flex flex-col items-center gap-0.5 py-1 px-2 rounded-lg shrink-0 transition text-orange-300 hover:text-white"
+                >
+                  <Cpu className="w-4 h-4 text-[#F37021]" />
+                  <span className="text-[10px]">{language === 'th' ? 'เครื่องจักร' : 'Machines'}</span>
+                </button>
+              )}
               {isSuperAdmin && (
                 <button
                   onClick={() => {

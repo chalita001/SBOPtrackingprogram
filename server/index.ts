@@ -12,6 +12,7 @@ import inspectionsRouter from './routes/inspections.js';
 import uploadRouter from './routes/upload.js';
 import emailRouter from './routes/email.js';
 import dashboardRouter from './routes/dashboard.js';
+import machinesRouter from './routes/machines.js';
 
 dotenv.config();
 
@@ -58,6 +59,7 @@ app.use('/api/inspections', inspectionsRouter);
 app.use('/api/upload', uploadRouter);
 app.use('/api/email', emailRouter);
 app.use('/api/dashboard', dashboardRouter);
+app.use('/api/machines', machinesRouter);
 
 // Start Server
 app.listen(PORT, () => {

@@ -13,6 +13,7 @@ import { RegisterModal } from './components/RegisterModal';
 import { AccountInfoModal } from './components/AccountInfoModal';
 import { NotificationsModal } from './components/NotificationsModal';
 import { ChecklistManagerModal } from './components/ChecklistManagerModal';
+import { MachineManagerModal } from './components/MachineManagerModal';
 import { ShieldCheck, AlertCircle, Database, Cloud, Eye, LogIn } from 'lucide-react';
 
 const MainContent: React.FC = () => {
@@ -25,6 +26,8 @@ const MainContent: React.FC = () => {
   const [showAccountInfo, setShowAccountInfo] = useState<boolean>(false);
   const [showNotifications, setShowNotifications] = useState<boolean>(false);
   const [showChecklistManager, setShowChecklistManager] = useState<boolean>(false);
+  const [showMachineManager, setShowMachineManager] = useState<boolean>(false);
+  const [machinesVersion, setMachinesVersion] = useState<number>(0);
   const [unreadNotifs, setUnreadNotifs] = useState<number>(0);
 
   // Load unread notification count
@@ -72,6 +75,7 @@ const MainContent: React.FC = () => {
         onOpenAccountInfo={() => setShowAccountInfo(true)}
         onOpenNotifications={() => setShowNotifications(true)}
         onOpenChecklistManager={() => setShowChecklistManager(true)}
+        onOpenMachineManager={() => setShowMachineManager(true)}
         unreadNotificationsCount={unreadNotifs}
       />
 
@@ -135,7 +139,11 @@ const MainContent: React.FC = () => {
         )}
 
         {activeTab === 'checklist' && (
-          <InspectionChecklist onSuccessSave={() => setActiveTab('history')} />
+          <InspectionChecklist
+            onSuccessSave={() => setActiveTab('history')}
+            machinesVersion={machinesVersion}
+            onOpenMachineManager={() => setShowMachineManager(true)}
+          />
         )}
 
         {activeTab === 'history' && <InspectionHistory />}
@@ -146,6 +154,7 @@ const MainContent: React.FC = () => {
           <AdminDashboard
             onNavigateToAccounts={() => setActiveTab('accounts')}
             onNavigateToDefects={() => setActiveTab('defects')}
+            onOpenMachineManager={() => setShowMachineManager(true)}
           />
         )}
 
@@ -219,6 +228,16 @@ const MainContent: React.FC = () => {
           onClose={() => setShowChecklistManager(false)}
           initialDepartment={user?.department || 'QC'}
           initialLayer="All"
+        />
+      )}
+
+      {/* Assembly Machine Manager Modal for Admin & Super Admin */}
+      {(user?.role === 'admin' || user?.role === 'superadmin') && (
+        <MachineManagerModal
+          isOpen={showMachineManager}
+          onClose={() => setShowMachineManager(false)}
+          departmentCode="ASSY"
+          onUpdated={() => setMachinesVersion((v) => v + 1)}
         />
       )}
     </div>

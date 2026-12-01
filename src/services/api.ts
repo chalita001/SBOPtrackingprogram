@@ -59,6 +59,32 @@ export const api = {
   // Departments
   getDepartments: () => request('/departments'),
 
+  // Department Machines (Assembly Zone & Machine Master List)
+  getMachines: (deptCode = 'ASSY', zone?: string) => {
+    const params = new URLSearchParams({ department: deptCode });
+    if (zone) params.set('zone', zone);
+    return request(`/machines?${params.toString()}`);
+  },
+  createMachine: (data: {
+    departmentCode?: string;
+    mcLine: string;
+    machineName?: string;
+    areaZone: string;
+    sortOrder?: number;
+  }) => request('/machines', { method: 'POST', body: JSON.stringify(data) }),
+  updateMachine: (
+    id: number,
+    data: {
+      departmentCode?: string;
+      mcLine?: string;
+      machineName?: string;
+      areaZone?: string;
+      sortOrder?: number;
+      isActive?: boolean;
+    }
+  ) => request(`/machines/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteMachine: (id: number) => request(`/machines/${id}`, { method: 'DELETE' }),
+
   // Checklist Templates
   getChecklistTemplates: (deptCode: string, layer?: string) => {
     const query = layer ? `?layer=${encodeURIComponent(layer)}` : '';

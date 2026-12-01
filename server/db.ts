@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import fs from 'fs';
 import dotenv from 'dotenv';
+import { DEFAULT_ASSEMBLY_MACHINES } from '../src/data/defaultAssemblyMachines.js';
 
 dotenv.config();
 
@@ -61,6 +62,58 @@ export function initDatabase() {
     }
   } catch (e) {
     console.error('Department/template update error in db:', e);
+  }
+
+  // Ensure department_machines table exists and seed ASSY machines once
+  try {
+    ensureMachinesTable();
+  } catch (e) {
+    console.error('Failed to ensure department_machines table:', e);
+  }
+}
+
+export function ensureMachinesTable() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS system_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      description TEXT,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS department_machines (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      department_code TEXT NOT NULL,
+      mc_line TEXT NOT NULL,
+      machine_name TEXT DEFAULT '',
+      area_zone TEXT NOT NULL,
+      sort_order INTEGER DEFAULT 0,
+      is_active INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (department_code) REFERENCES departments(code)
+    );
+    CREATE INDEX IF NOT EXISTS idx_machines_dept_zone ON department_machines(department_code, area_zone, sort_order);
+  `);
+
+  const seededRow = db.prepare("SELECT value FROM system_settings WHERE key = 'assy_machines_seeded'").get() as { value: string } | undefined;
+  if (!seededRow) {
+    const existingCount = db.prepare("SELECT COUNT(*) as count FROM department_machines WHERE department_code = 'ASSY'").get() as { count: number };
+    if (existingCount.count === 0) {
+      const insertMachine = db.prepare(`
+        INSERT INTO department_machines (department_code, mc_line, machine_name, area_zone, sort_order, is_active)
+        VALUES (?, ?, ?, ?, ?, 1)
+      `);
+      const seedAll = db.transaction(() => {
+        for (const m of DEFAULT_ASSEMBLY_MACHINES) {
+          insertMachine.run(m.department_code, m.mc_line, m.machine_name, m.area_zone, m.sort_order);
+        }
+      });
+      seedAll();
+    }
+    db.prepare(`
+      INSERT OR REPLACE INTO system_settings (key, value, description, updated_at)
+      VALUES ('assy_machines_seeded', '1', 'Initial ASSY machine list seeded', CURRENT_TIMESTAMP)
+    `).run();
   }
 }
 

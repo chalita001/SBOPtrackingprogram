@@ -4,6 +4,7 @@
 DROP TABLE IF EXISTS inspection_items;
 DROP TABLE IF EXISTS inspections;
 DROP TABLE IF EXISTS checklist_templates;
+DROP TABLE IF EXISTS department_machines;
 DROP TABLE IF EXISTS email_logs;
 DROP TABLE IF EXISTS system_settings;
 DROP TABLE IF EXISTS users;
@@ -129,9 +130,24 @@ CREATE TABLE system_settings (
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
+-- 8. Department Machines (รายชื่อเครื่องจักรแยกตามแผนกและ Zone เช่น แผนก ASSY)
+CREATE TABLE department_machines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    department_code TEXT NOT NULL,
+    mc_line TEXT NOT NULL,
+    machine_name TEXT DEFAULT '',
+    area_zone TEXT NOT NULL,
+    sort_order INTEGER DEFAULT 0,
+    is_active INTEGER DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (department_code) REFERENCES departments(code)
+);
+
 -- Indices for performance
 CREATE INDEX idx_users_email ON users(email);
 CREATE INDEX idx_users_dept ON users(department);
 CREATE INDEX idx_inspections_dept_year_month ON inspections(department_code, year, month);
 CREATE INDEX idx_inspection_items_inspection ON inspection_items(inspection_id);
 CREATE INDEX idx_checklist_dept_layer ON checklist_templates(department_code, layer);
+CREATE INDEX idx_machines_dept_zone ON department_machines(department_code, area_zone, sort_order);

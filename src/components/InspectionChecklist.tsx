@@ -2,6 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api, normalizeImageUrl } from '../services/api';
 import { MM_CHECKLIST_QUESTIONS, MOLD_CHECKLIST_QUESTIONS } from '../data/defaultChecklistTemplates';
+import {
+  AssemblyMachineRecord,
+  DEFAULT_ASSEMBLY_MACHINES,
+  formatMachineLabel,
+} from '../data/defaultAssemblyMachines';
 import { 
   ClipboardCheck, 
   CheckCircle2, 
@@ -28,11 +33,13 @@ import {
   Eye,
   Hash,
   Tag,
-  Sliders
+  Sliders,
+  Cpu
 } from 'lucide-react';
 import { PriorLayerChecklistView } from './PriorLayerChecklistView';
 import { InspectionCodeHistoryModal } from './InspectionCodeHistoryModal';
 import { ChecklistManagerModal } from './ChecklistManagerModal';
+import { MachineManagerModal } from './MachineManagerModal';
 import { localizeQuestion, localizeCategory, localizeSubcategory, localizeMethod } from '../i18n/translations';
 
 interface ChecklistItemState {
@@ -67,7 +74,11 @@ const DEFAULT_DEPARTMENTS = [
   { code: 'SAFETY', name_th: 'แผนกความปลอดภัย (Safety / EHS)', name_en: 'Safety / EHS Department', total_questions: 6 }
 ];
 
-export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ onSuccessSave }) => {
+export const InspectionChecklist: React.FC<{
+  onSuccessSave?: () => void;
+  machinesVersion?: number;
+  onOpenMachineManager?: () => void;
+}> = ({ onSuccessSave, machinesVersion = 0, onOpenMachineManager }) => {
   const { user, language, t } = useAuth();
 
   const currentYear = new Date().getFullYear();
@@ -106,6 +117,14 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
   const [showCodeHistoryModal, setShowCodeHistoryModal] = useState<boolean>(false);
   const [showChecklistManager, setShowChecklistManager] = useState<boolean>(false);
   const [checklistVersion, setChecklistVersion] = useState<number>(0);
+
+  // Assembly (ASSY) Zone & Machine Dropdown State
+  const [assyMachines, setAssyMachines] = useState<AssemblyMachineRecord[]>([]);
+  const [assyZones, setAssyZones] = useState<string[]>([]);
+  const [selectedZone, setSelectedZone] = useState<string>('');
+  const [loadingMachines, setLoadingMachines] = useState<boolean>(false);
+  const [localMachinesVersion, setLocalMachinesVersion] = useState<number>(0);
+  const [showLocalMachineManager, setShowLocalMachineManager] = useState<boolean>(false);
 
   // Check if selected code was already inspected by Layer 1
   const selectedCodeObj = availableCodes.find((c: any) => c.inspection_code === inspectionCode);
@@ -160,6 +179,72 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
     }).catch(console.error);
   }, [user, isPrivilegedUser]);
 
+  // Load Assembly (ASSY) machines & zones when ASSY is selected
+  useEffect(() => {
+    if (departmentCode !== 'ASSY') return;
+    let isMounted = true;
+    setLoadingMachines(true);
+
+    api.getMachines('ASSY')
+      .then((data) => {
+        if (!isMounted) return;
+        const list: AssemblyMachineRecord[] = data?.machines || [];
+        const zonesList: string[] =
+          data?.zones && data.zones.length > 0
+            ? data.zones
+            : Array.from(new Set(list.map((m) => m.area_zone).filter(Boolean)));
+        setAssyMachines(list);
+        setAssyZones(zonesList);
+      })
+      .catch((err) => {
+        console.warn('Failed to load ASSY machines:', err);
+        if (!isMounted) return;
+        const fallbackList: AssemblyMachineRecord[] = DEFAULT_ASSEMBLY_MACHINES.map((m, idx) => ({
+          id: idx + 1,
+          ...m,
+        }));
+        const fallbackZones = Array.from(new Set(fallbackList.map((m) => m.area_zone)));
+        setAssyMachines(fallbackList);
+        setAssyZones(fallbackZones);
+      })
+      .finally(() => {
+        if (isMounted) setLoadingMachines(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [departmentCode, machinesVersion, localMachinesVersion]);
+
+  // Auto-sync selectedZone when mcAndProducts is prefilled (e.g. Layer 2/3 verification for ASSY)
+  useEffect(() => {
+    if (departmentCode !== 'ASSY' || !mcAndProducts || assyMachines.length === 0) return;
+    const matched = assyMachines.find(
+      (m) => formatMachineLabel(m) === mcAndProducts || m.mc_line === mcAndProducts
+    );
+    if (matched) {
+      if (selectedZone !== matched.area_zone) {
+        setSelectedZone(matched.area_zone);
+      }
+      const formatted = formatMachineLabel(matched);
+      if (mcAndProducts !== formatted) {
+        setMcAndProducts(formatted);
+      }
+    }
+  }, [departmentCode, mcAndProducts, assyMachines]);
+
+  const isAssyDept = departmentCode === 'ASSY';
+  const isPrivilegedAdmin = user?.role === 'admin' || user?.role === 'superadmin';
+  const machinesInSelectedZone = React.useMemo(() => {
+    if (!selectedZone) return [];
+    return assyMachines.filter((m) => m.area_zone === selectedZone);
+  }, [assyMachines, selectedZone]);
+  const hasLegacyNonListedMachine =
+    isAssyDept &&
+    layer !== 'Layer 1' &&
+    Boolean(mcAndProducts) &&
+    !assyMachines.some((m) => formatMachineLabel(m) === mcAndProducts || m.mc_line === mcAndProducts);
+
   // Load inspection batch codes for department & month
   // API now returns { codes: [...], globalNextCode: 'NNN' } for global running numbers
   const fetchCodes = async () => {
@@ -178,6 +263,10 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
   };
 
   useEffect(() => {
+    if (layer === 'Layer 1') {
+      setMcAndProducts('');
+      setSelectedZone('');
+    }
     fetchCodes().then(({ codes, globalNextCode: nextCode }) => {
       if (codes && codes.length > 0) {
         if (layer === 'Layer 1') {
@@ -189,12 +278,14 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
               setInspectionCode(availableForL1.inspection_code);
               // Requirement 6: New inspection must ALWAYS be blank, never prefill previous answers
               setMcAndProducts('');
+              setSelectedZone('');
             } else {
               // Use global next code (across all departments)
               setInspectionCode(nextCode);
               setIsCustomCode(true);
               setCustomCodeInput(nextCode);
               setMcAndProducts('');
+              setSelectedZone('');
             }
           } else {
             const exists = codes.some((c: any) => c.inspection_code === inspectionCode);
@@ -202,6 +293,7 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
               const availableForL1 = codes.find((c: any) => !c.has_layer1) || codes[0];
               setInspectionCode(availableForL1.inspection_code);
               setMcAndProducts('');
+              setSelectedZone('');
             }
           }
         } else {
@@ -220,6 +312,7 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
         // No codes for this dept yet — use globalNextCode
         setInspectionCode(nextCode);
         setMcAndProducts('');
+        setSelectedZone('');
       }
     });
   }, [departmentCode, year, month, layer]);
@@ -257,6 +350,7 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
       setCustomCodeInput(globalNextCode);
       setInspectionCode(globalNextCode);
       setMcAndProducts('');
+      setSelectedZone('');
     } else {
       setIsCustomCode(false);
       setInspectionCode(codeVal);
@@ -266,6 +360,7 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
           setMcAndProducts(item.mc_and_products);
         } else if (layer === 'Layer 1') {
           setMcAndProducts('');
+          setSelectedZone('');
         }
         if (item.shift) setShift(item.shift);
       }
@@ -477,9 +572,13 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
 
     if (!mcAndProducts.trim()) {
       setFeedback({
-        text: language === 'en'
-          ? 'Please specify Machine / Product / Area details before saving (Required)'
-          : 'กรุณากรอกข้อมูลเครื่องจักร/ผลิตภัณฑ์/พื้นที่ ก่อนทำการบันทึก (จำเป็นต้องระบุทุกครั้ง)',
+        text: isAssyDept
+          ? (language === 'en'
+              ? 'Please select a Zone and Machine for Assembly department before saving'
+              : 'กรุณาเลือก Zone และเครื่องจักรของแผนก Assembly ก่อนทำการบันทึก')
+          : (language === 'en'
+              ? 'Please specify Machine / Product / Area details before saving (Required)'
+              : 'กรุณากรอกข้อมูลเครื่องจักร/ผลิตภัณฑ์/พื้นที่ ก่อนทำการบันทึก (จำเป็นต้องระบุทุกครั้ง)'),
         type: 'error'
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -553,8 +652,9 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
       };
 
       const res = await api.createInspection(payload);
-      // Requirement 6: Reset mcAndProducts and shift to start clean new form
+      // Requirement 6: Reset mcAndProducts, selectedZone and shift to start clean new form
       setMcAndProducts('');
+      setSelectedZone('');
       setShift('');
       setItems((prev) => prev.map((item) => ({
         ...item,
@@ -682,7 +782,13 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
               </div>
               <select
                 value={departmentCode}
-                onChange={(e) => setDepartmentCode(e.target.value)}
+                onChange={(e) => {
+                  const nextDept = e.target.value;
+                  setDepartmentCode(nextDept);
+                  // Clear machine & zone when switching into or out of ASSY (and across departments)
+                  setMcAndProducts('');
+                  setSelectedZone('');
+                }}
                 className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 focus:ring-2 focus:ring-[#F37021] focus:bg-white rounded-xl text-xs font-semibold text-slate-800 transition cursor-pointer"
               >
                 {departments.map((d) => {
@@ -932,17 +1038,104 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
 
             {/* Machine & Products */}
             <div className="sm:col-span-5">
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                {t.machineAndProduct} *
-              </label>
-              <input
-                type="text"
-                required
-                value={mcAndProducts}
-                onChange={(e) => setMcAndProducts(e.target.value)}
-                placeholder={t.machinePlaceholder}
-                className="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-[#F37021] focus:bg-white font-medium"
-              />
+              <div className="flex items-center justify-between mb-1.5 gap-2">
+                <label className="text-xs font-bold text-slate-700">
+                  {isAssyDept
+                    ? (language === 'th' ? 'Zone และเครื่องจักร (Assembly) *' : 'Assembly Zone & Machine *')
+                    : `${t.machineAndProduct} *`}
+                </label>
+                {isAssyDept && isPrivilegedAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onOpenMachineManager) onOpenMachineManager();
+                      else setShowLocalMachineManager(true);
+                    }}
+                    className="text-[11px] font-bold text-[#F37021] hover:text-[#DE5F14] bg-orange-50 hover:bg-orange-100 px-2 py-0.5 rounded-lg border border-orange-200 transition flex items-center gap-1 shrink-0"
+                    title={language === 'th' ? 'เพิ่ม/แก้ไข/ลบรายชื่อเครื่องจักร ASSY' : 'Manage ASSY machine list'}
+                  >
+                    <Cpu className="w-3 h-3" />
+                    <span>{language === 'th' ? 'จัดการเครื่องจักร' : 'Manage Machines'}</span>
+                  </button>
+                )}
+              </div>
+
+              {isAssyDept ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {/* Step 1: Select Zone / Area */}
+                  <select
+                    required={layer === 'Layer 1' || !hasLegacyNonListedMachine}
+                    value={selectedZone}
+                    onChange={(e) => {
+                      setSelectedZone(e.target.value);
+                      setMcAndProducts('');
+                    }}
+                    disabled={loadingMachines}
+                    className={`w-full px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      !selectedZone
+                        ? 'bg-orange-50/70 border-2 border-[#F37021]/60 text-slate-800'
+                        : 'bg-slate-50 border border-slate-300 text-slate-900 focus:ring-2 focus:ring-[#F37021] focus:bg-white'
+                    }`}
+                  >
+                    <option value="">
+                      {loadingMachines
+                        ? (language === 'th' ? '⏳ กำลังโหลด Zone...' : '⏳ Loading Zones...')
+                        : (language === 'th' ? '-- 1. เลือก Zone --' : '-- 1. Select Zone --')}
+                    </option>
+                    {assyZones.map((zone) => {
+                      const count = assyMachines.filter((m) => m.area_zone === zone).length;
+                      return (
+                        <option key={zone} value={zone}>
+                          {zone} ({count})
+                        </option>
+                      );
+                    })}
+                  </select>
+
+                  {/* Step 2: Select Machine filtered by selected Zone */}
+                  <select
+                    required
+                    value={mcAndProducts}
+                    onChange={(e) => setMcAndProducts(e.target.value)}
+                    disabled={loadingMachines || (!selectedZone && !hasLegacyNonListedMachine)}
+                    className={`w-full px-3 py-2 rounded-xl text-xs font-bold transition ${
+                      !selectedZone && !hasLegacyNonListedMachine
+                        ? 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed'
+                        : !mcAndProducts
+                        ? 'bg-amber-50 border-2 border-amber-400 text-amber-900 cursor-pointer'
+                        : 'bg-slate-50 border border-slate-300 text-slate-900 focus:ring-2 focus:ring-[#F37021] focus:bg-white cursor-pointer'
+                    }`}
+                  >
+                    <option value="">
+                      {!selectedZone && !hasLegacyNonListedMachine
+                        ? (language === 'th' ? '-- เลือก Zone ก่อน --' : '-- Select Zone first --')
+                        : (language === 'th' ? '-- 2. เลือกเครื่องจักร --' : '-- 2. Select Machine --')}
+                    </option>
+                    {hasLegacyNonListedMachine && (
+                      <option value={mcAndProducts}>
+                        {mcAndProducts} ({language === 'th' ? 'ข้อมูลเดิมจาก Layer 1' : 'From Layer 1'})
+                      </option>
+                    )}
+                    {machinesInSelectedZone.map((m) => {
+                      const label = formatMachineLabel(m);
+                      return (
+                        <option key={m.id} value={label}>
+                          {label}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              ) : (
+                <input
+                  type="text"
+                  required
+                  value={mcAndProducts}
+                  onChange={(e) => setMcAndProducts(e.target.value)}
+                  placeholder={t.machinePlaceholder}
+                  className="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-[#F37021] focus:bg-white font-medium"
+                />
+              )}
             </div>
 
             {/* Locked Current Date */}
@@ -1630,6 +1823,16 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
           initialDepartment={departmentCode}
           initialLayer={layer}
           onUpdated={() => setChecklistVersion((v) => v + 1)}
+        />
+      )}
+
+      {/* Fallback Local Machine Manager Modal (when rendered standalone) */}
+      {isPrivilegedAdmin && !onOpenMachineManager && (
+        <MachineManagerModal
+          isOpen={showLocalMachineManager}
+          onClose={() => setShowLocalMachineManager(false)}
+          departmentCode="ASSY"
+          onUpdated={() => setLocalMachinesVersion((v) => v + 1)}
         />
       )}
     </div>
