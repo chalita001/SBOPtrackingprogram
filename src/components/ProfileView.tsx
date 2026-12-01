@@ -595,6 +595,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         <div className="text-[11px] font-semibold mt-0.5">
                           <span className="text-emerald-700">{ins.total_ok} OK</span>
                           {ins.total_no > 0 && <span className="text-red-600 ml-1">• {ins.total_no} NO</span>}
+                          {(ins.total_na || 0) > 0 && <span className="text-slate-500 ml-1">• {ins.total_na} N/A</span>}
                         </div>
                       </div>
                     </div>
@@ -642,6 +643,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           <span className="text-emerald-700 font-bold">{ins.total_ok} OK</span>
                           {ins.total_no > 0 && (
                             <span className="text-red-600 font-bold ml-1.5">{ins.total_no} NO</span>
+                          )}
+                          {(ins.total_na || 0) > 0 && (
+                            <span className="text-slate-500 font-bold ml-1.5">{ins.total_na} N/A</span>
                           )}
                         </td>
                       </tr>

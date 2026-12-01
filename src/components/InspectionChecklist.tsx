@@ -42,7 +42,7 @@ interface ChecklistItemState {
   subcategory?: string;
   method?: string;
   layer: string;
-  result: 'OK' | 'NO' | '';
+  result: 'OK' | 'NO' | 'N/A' | '';
   findingTopic: string;
   severity: 'Minor' | 'Major';
   actionPlan: string;
@@ -306,7 +306,7 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
           subcategory: localizeSubcategory(tmpl.subcategory || '', language),
           method: localizeMethod(tmpl.method || (language === 'th' ? 'สังเกตและตรวจสอบ' : 'Observe & Audit'), language),
           layer: tmpl.layer || layer,
-          result: '', // Starts unselected: auditor must choose OK or NO manually
+          result: '', // Starts unselected: auditor must choose OK, NO, or N/A manually
           findingTopic: '',
           severity: 'Minor',
           actionPlan: '',
@@ -365,8 +365,8 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
     };
   }, [departmentCode, layer, language, checklistVersion]);
 
-  // Handle Result change (OK, NO)
-  const handleResultChange = (index: number, result: 'OK' | 'NO') => {
+  // Handle Result change (OK, NO, N/A)
+  const handleResultChange = (index: number, result: 'OK' | 'NO' | 'N/A') => {
     setItems((prev) => {
       const next = [...prev];
       const cur = next[index];
@@ -433,6 +433,7 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
   // Calculate stats
   const totalOk = items.filter((i) => i.result === 'OK').length;
   const totalNo = items.filter((i) => i.result === 'NO').length;
+  const totalNa = items.filter((i) => i.result === 'N/A').length;
   const totalPending = items.filter((i) => !i.result).length;
   const totalEvaluated = totalOk + totalNo;
   const scorePercent = totalEvaluated > 0 ? ((totalOk / totalEvaluated) * 100).toFixed(1) : '100.0';
@@ -489,8 +490,8 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
     if (unevaluated) {
       setFeedback({
         text: language === 'en'
-          ? `Please select OK or NO for all items before saving (${totalPending} questions remaining).`
-          : `กรุณาติ๊กเลือก OK หรือ NO ให้ครบทุกข้อก่อนบันทึก (เหลืออีก ${totalPending} ข้อที่ยังไม่ได้ติ๊ก)`,
+          ? `Please select OK, NO, or N/A for all items before saving (${totalPending} questions remaining).`
+          : `กรุณาติ๊กเลือก OK, NO หรือ N/A ให้ครบทุกข้อก่อนบันทึก (เหลืออีก ${totalPending} ข้อที่ยังไม่ได้ติ๊ก)`,
         type: 'error'
       });
       return;
@@ -557,7 +558,7 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
       setShift('');
       setItems((prev) => prev.map((item) => ({
         ...item,
-        result: null,
+        result: '',
         findingTopic: '',
         severity: 'Minor',
         actionPlan: '',
@@ -1150,22 +1151,29 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
 
           {/* Real-time Score Board */}
           <div className="bg-gradient-to-r from-[#181B20] to-[#252C37] p-3.5 sm:p-4 rounded-2xl text-white flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4 shadow-sm border border-slate-800">
-            <div className="grid grid-cols-4 gap-2 sm:gap-6 divide-x divide-slate-800/80">
+            <div className="grid grid-cols-5 gap-1.5 sm:gap-5 divide-x divide-slate-800/80">
               <div className="text-center sm:text-left">
                 <span className="text-[10px] sm:text-[11px] text-slate-400 font-medium block truncate">
                   {language === 'en' ? 'Total' : 'ข้อตรวจ'}
                 </span>
                 <span className="text-lg sm:text-xl font-bold text-white">{items.length}</span>
               </div>
-              <div className="pl-2 sm:pl-6 text-center sm:text-left">
+              <div className="pl-1.5 sm:pl-5 text-center sm:text-left">
                 <span className="text-[10px] sm:text-[11px] text-emerald-400 font-medium block truncate">{t.totalOk}</span>
                 <span className="text-lg sm:text-xl font-bold text-emerald-400">{totalOk}</span>
               </div>
-              <div className="pl-2 sm:pl-6 text-center sm:text-left">
+              <div className="pl-1.5 sm:pl-5 text-center sm:text-left">
                 <span className="text-[10px] sm:text-[11px] text-red-400 font-medium block truncate">{t.totalNo}</span>
                 <span className="text-lg sm:text-xl font-bold text-red-400">{totalNo}</span>
               </div>
-              <div className="pl-2 sm:pl-6 text-center sm:text-left">
+              <div className="pl-1.5 sm:pl-5 text-center sm:text-left">
+                <span className="text-[10px] sm:text-[11px] text-slate-300 font-medium block truncate" title={t.totalNa}>
+                  <span className="sm:hidden">N/A</span>
+                  <span className="hidden sm:inline">{t.totalNa}</span>
+                </span>
+                <span className="text-lg sm:text-xl font-bold text-slate-300">{totalNa}</span>
+              </div>
+              <div className="pl-1.5 sm:pl-5 text-center sm:text-left">
                 <span className="text-[10px] sm:text-[11px] text-amber-400 font-medium block truncate">
                   {language === 'en' ? 'Wait' : 'ยังไม่ตรวจ'}
                 </span>
@@ -1226,12 +1234,17 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
                     {catItems.map((item) => {
                       const itemIndex = items.findIndex((i) => i.templateItemId === item.templateItemId);
                       const isDefect = item.result === 'NO';
+                      const isNa = item.result === 'N/A';
 
                       return (
                         <div
                           key={item.templateItemId}
                           className={`p-4 transition ${
-                            isDefect ? 'bg-red-50/40 border-l-4 border-l-red-500' : 'hover:bg-slate-50/50'
+                            isDefect
+                              ? 'bg-red-50/40 border-l-4 border-l-red-500'
+                              : isNa
+                              ? 'bg-slate-50/70 border-l-4 border-l-slate-400'
+                              : 'hover:bg-slate-50/50'
                           }`}
                         >
                           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -1247,12 +1260,12 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
                               </p>
                             </div>
 
-                            {/* Evaluation Buttons: OK / NO */}
+                            {/* Evaluation Buttons: OK / NO / N/A */}
                             <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-start">
                               <button
                                 type="button"
                                 onClick={() => handleResultChange(itemIndex, 'OK')}
-                                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                                className={`px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
                                   item.result === 'OK'
                                     ? 'bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-400'
                                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -1265,7 +1278,7 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
                               <button
                                 type="button"
                                 onClick={() => handleResultChange(itemIndex, 'NO')}
-                                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                                className={`px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
                                   item.result === 'NO'
                                     ? 'bg-red-600 text-white shadow-sm ring-2 ring-red-400'
                                     : 'bg-slate-100 text-slate-600 hover:bg-red-50 hover:text-red-700'
@@ -1273,6 +1286,20 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
                               >
                                 <XCircle className="w-3.5 h-3.5" />
                                 <span>NO</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleResultChange(itemIndex, 'N/A')}
+                                title={t.na}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                                  item.result === 'N/A'
+                                    ? 'bg-slate-600 text-white shadow-sm ring-2 ring-slate-400'
+                                    : 'bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-700'
+                                }`}
+                              >
+                                <MinusCircle className="w-3.5 h-3.5" />
+                                <span>N/A</span>
                               </button>
                             </div>
                           </div>
@@ -1569,6 +1596,8 @@ export const InspectionChecklist: React.FC<{ onSuccessSave?: () => void }> = ({ 
               <span className="text-emerald-400">{totalOk} OK</span>
               <span className="text-slate-500 mx-1">•</span>
               <span className="text-red-400">{totalNo} NO</span>
+              <span className="text-slate-500 mx-1">•</span>
+              <span className="text-slate-300">{totalNa} N/A</span>
             </div>
           </div>
           <button

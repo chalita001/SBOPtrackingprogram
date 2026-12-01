@@ -133,6 +133,7 @@ export const ExportDataModal: React.FC<ExportDataModalProps> = ({
         csvContent += `รอบตรวจทั้งหมด,${data.summary.total_inspections || 0},ครั้ง\r\n`;
         csvContent += `ผ่านเกณฑ์รวม (OK),${data.summary.grand_total_ok || 0},รายการ\r\n`;
         csvContent += `สิ่งผิดปกติรวม (NO),${data.summary.grand_total_no || 0},รายการ\r\n`;
+        csvContent += `ไม่เกี่ยวข้องรวม (N/A),${data.summary.grand_total_na || 0},รายการ\r\n`;
         csvContent += `คะแนนเฉลี่ย,${data.summary.average_score || 100}%\r\n\r\n`;
       }
 

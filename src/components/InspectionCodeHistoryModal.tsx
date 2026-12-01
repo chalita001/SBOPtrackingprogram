@@ -574,6 +574,16 @@ export const InspectionCodeHistoryModal: React.FC<InspectionCodeHistoryModalProp
                       <strong className="text-slate-800">{currentTabLayer.audit_date} ({currentTabLayer.shift})</strong>
                     </div>
                     <div>
+                      <span className="text-[10px] text-slate-400 block font-semibold">{t.resultsCol}</span>
+                      <div className="font-bold text-xs">
+                        <span className="text-emerald-600">{currentTabLayer.total_ok || 0} OK</span>
+                        <span className="text-slate-300 mx-1">/</span>
+                        <span className="text-red-600">{currentTabLayer.total_no || 0} NO</span>
+                        <span className="text-slate-300 mx-1">/</span>
+                        <span className="text-slate-500">{currentTabLayer.total_na || 0} N/A</span>
+                      </div>
+                    </div>
+                    <div>
                       <span className="text-[10px] text-slate-400 block font-semibold">{t.scoreCol}</span>
                       <strong className="text-emerald-700 text-sm">{currentTabLayer.score_percent}%</strong>
                     </div>
@@ -603,7 +613,7 @@ export const InspectionCodeHistoryModal: React.FC<InspectionCodeHistoryModalProp
                                 ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                                 : isNo
                                 ? 'bg-red-100 text-red-800 border border-red-300'
-                                : 'bg-slate-100 text-slate-500'
+                                : 'bg-slate-100 text-slate-600 border border-slate-300'
                             }`}>
                               {it.result || 'N/A'}
                             </span>

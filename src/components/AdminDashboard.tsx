@@ -413,7 +413,12 @@ export const AdminDashboard: React.FC<{ onNavigateToAccounts?: () => void; onNav
             <span className="text-xs font-semibold text-slate-500">{t.itemsUnit}</span>
           </div>
           <div className="mt-2 text-[11px] text-slate-500 flex items-center justify-between">
-            <span>{t.passedCountLabel} <strong className="text-emerald-700">{overall?.total_ok ?? 0}</strong></span>
+            <span>
+              {t.passedCountLabel} <strong className="text-emerald-700">{overall?.total_ok ?? 0}</strong>
+              {(overall?.total_na ?? 0) > 0 && (
+                <> • N/A <strong className="text-slate-600">{overall?.total_na}</strong></>
+              )}
+            </span>
             {onNavigateToDefects && (
               <button
                 type="button"

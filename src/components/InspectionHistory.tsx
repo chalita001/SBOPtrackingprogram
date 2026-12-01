@@ -8,6 +8,7 @@ import {
   Building2, 
   CheckCircle2, 
   XCircle, 
+  MinusCircle,
   AlertTriangle, 
   Eye, 
   Trash2, 
@@ -372,7 +373,7 @@ export const InspectionHistory: React.FC = () => {
 
         {/* Aggregate Stats */}
         {stats && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-6">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 mt-6">
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
               <div className="text-xs text-slate-500 font-medium">{t.totalInspectionsCount}</div>
               <div className="text-2xl font-bold text-slate-800 mt-1">{stats.total_inspections || 0}</div>
@@ -385,7 +386,11 @@ export const InspectionHistory: React.FC = () => {
               <div className="text-xs text-red-700 font-medium">{t.totalNo}</div>
               <div className="text-2xl font-bold text-red-800 mt-1">{stats.grand_total_no || 0}</div>
             </div>
-            <div className="p-4 rounded-xl bg-orange-50 border border-orange-200">
+            <div className="p-4 rounded-xl bg-slate-100 border border-slate-200">
+              <div className="text-xs text-slate-600 font-medium">{t.totalNa}</div>
+              <div className="text-2xl font-bold text-slate-700 mt-1">{stats.grand_total_na || 0}</div>
+            </div>
+            <div className="col-span-2 sm:col-span-1 p-4 rounded-xl bg-orange-50 border border-orange-200">
               <div className="text-xs text-[#F37021] font-bold">{t.avgSafetyScoreKpi}</div>
               <div className="text-2xl font-bold text-[#F37021] mt-1">{stats.average_score || 0}%</div>
             </div>
@@ -737,6 +742,11 @@ export const InspectionHistory: React.FC = () => {
                         <XCircle className="w-3.5 h-3.5" />
                         {ins.total_no}
                       </span>
+                      <span>/</span>
+                      <span className="text-slate-500 flex items-center gap-0.5" title={t.totalNa}>
+                        <MinusCircle className="w-3.5 h-3.5" />
+                        {ins.total_na || 0}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -909,6 +919,11 @@ export const InspectionHistory: React.FC = () => {
                           <XCircle className="w-3.5 h-3.5" />
                           {ins.total_no}
                         </span>
+                        <span>/</span>
+                        <span className="text-slate-500 font-bold flex items-center gap-0.5" title={t.totalNa}>
+                          <MinusCircle className="w-3.5 h-3.5" />
+                          {ins.total_na || 0}
+                        </span>
                       </div>
                     </td>
 
@@ -1027,7 +1042,7 @@ export const InspectionHistory: React.FC = () => {
                 <div>
                   <span className="text-slate-500 font-medium">{t.resultsCol}</span>
                   <div className="font-bold text-slate-800">
-                    <span className="text-emerald-600">{activeInspection.total_ok} OK</span> / <span className="text-red-600">{activeInspection.total_no} NO</span>
+                    <span className="text-emerald-600">{activeInspection.total_ok} OK</span> / <span className="text-red-600">{activeInspection.total_no} NO</span> / <span className="text-slate-500">{activeInspection.total_na || 0} N/A</span>
                   </div>
                 </div>
                 <div>

@@ -5,6 +5,7 @@ import { api, normalizeImageUrl } from '../services/api';
 import { 
   CheckCircle2, 
   XCircle, 
+  MinusCircle,
   ChevronDown, 
   ChevronUp, 
   ExternalLink, 
@@ -93,12 +94,13 @@ export const PriorLayerChecklistView: React.FC<PriorLayerChecklistViewProps> = (
 
   const currentOk = items.filter((i) => i.result === 'OK').length;
   const currentNo = items.filter((i) => i.result === 'NO').length;
+  const currentNa = items.filter((i) => i.result === 'N/A').length;
   const totalEval = currentOk + currentNo;
-  const currentScore = totalEval > 0 ? ((currentOk / totalEval) * 100).toFixed(1) : Number(inspection.score_percent || 100).toFixed(1);
+  const currentScore = items.length > 0 ? (totalEval > 0 ? ((currentOk / totalEval) * 100).toFixed(1) : '100.0') : Number(inspection.score_percent || 100).toFixed(1);
   const isPassed = parseFloat(currentScore) >= 85;
 
   // Handle changing result in edit mode
-  const handleItemResultChange = (itemId: number, newResult: 'OK' | 'NO') => {
+  const handleItemResultChange = (itemId: number, newResult: 'OK' | 'NO' | 'N/A') => {
     setEditedItems((prev) =>
       prev.map((it) => (it.id === itemId ? { ...it, result: newResult } : it))
     );
@@ -115,7 +117,20 @@ export const PriorLayerChecklistView: React.FC<PriorLayerChecklistViewProps> = (
     setSavingEdit(true);
     setSaveSuccessMsg(null);
     try {
-      await api.updateInspectionItems(inspection.id, editedItems);
+      const sanitizedItems = editedItems.map((it) =>
+        it.result === 'NO'
+          ? it
+          : {
+              ...it,
+              finding_topic: undefined,
+              severity: undefined,
+              action_plan: undefined,
+              responsible_person: undefined,
+              due_date: undefined,
+              image_url: undefined,
+            }
+      );
+      await api.updateInspectionItems(inspection.id, sanitizedItems);
       setSaveSuccessMsg(
         language === 'en' ? 'Updated answers successfully!' : 'บันทึกการแก้ไขคำตอบเรียบร้อยแล้ว!'
       );
@@ -142,8 +157,8 @@ export const PriorLayerChecklistView: React.FC<PriorLayerChecklistViewProps> = (
       {/* 1. Header Banner styled exactly like image (TE Charcoal Score Board) */}
       <div className="bg-[#1E2229] text-white rounded-2xl p-5 shadow-lg border border-[#2A2F3A]">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          {/* Left stats: 3-column grid on mobile, inline on sm */}
-          <div className="grid grid-cols-3 gap-2 sm:flex sm:items-center sm:gap-8">
+          {/* Left stats: 4-column grid on mobile, inline on sm */}
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-3 sm:gap-6">
             <div>
               <span className="text-xs text-slate-400 font-medium block">
                 {language === 'th' ? `ระดับ ${layerTitle}` : `${layerTitle}`}
@@ -153,7 +168,7 @@ export const PriorLayerChecklistView: React.FC<PriorLayerChecklistViewProps> = (
               </span>
             </div>
 
-            <div className="border-l border-slate-800 pl-3 sm:pl-6">
+            <div className="sm:border-l sm:border-slate-800 sm:pl-6">
               <span className="text-xs text-slate-400 font-medium block">
                 {t.totalOk}
               </span>
@@ -162,12 +177,21 @@ export const PriorLayerChecklistView: React.FC<PriorLayerChecklistViewProps> = (
               </span>
             </div>
 
-            <div className="border-l border-slate-800 pl-3 sm:pl-6">
+            <div className="sm:border-l sm:border-slate-800 sm:pl-6">
               <span className="text-xs text-slate-400 font-medium block">
                 {t.totalNo}
               </span>
               <span className="text-xl sm:text-2xl font-bold text-red-400 tracking-tight">
                 {currentNo}
+              </span>
+            </div>
+
+            <div className="sm:border-l sm:border-slate-800 sm:pl-6">
+              <span className="text-xs text-slate-400 font-medium block">
+                {t.totalNa}
+              </span>
+              <span className="text-xl sm:text-2xl font-bold text-slate-300 tracking-tight">
+                {currentNa}
               </span>
             </div>
           </div>
@@ -300,11 +324,12 @@ export const PriorLayerChecklistView: React.FC<PriorLayerChecklistViewProps> = (
                 {catItems.map((item, itemIdx) => {
                   const isOk = item.result === 'OK';
                   const isNo = item.result === 'NO';
+                  const isNa = item.result === 'N/A';
 
                   return (
                     <div
                       key={item.id || itemIdx}
-                      className={`p-4 transition ${isNo ? 'bg-red-50/20' : 'hover:bg-slate-50/60'}`}
+                      className={`p-4 transition ${isNo ? 'bg-red-50/20' : isNa ? 'bg-slate-50/60' : 'hover:bg-slate-50/60'}`}
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                         {/* Left: Subcategory, Question (Explanation/Method removed as per request 4) */}
@@ -319,8 +344,8 @@ export const PriorLayerChecklistView: React.FC<PriorLayerChecklistViewProps> = (
                           </div>
                         </div>
 
-                        {/* Right: Status Buttons (OK / NO) - Editable or View mode */}
-                        <div className="flex items-center gap-2 shrink-0">
+                        {/* Right: Status Buttons (OK / NO / N/A) - Editable or View mode */}
+                        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap">
                           {isEditing ? (
                             <>
                               <button
@@ -348,6 +373,20 @@ export const PriorLayerChecklistView: React.FC<PriorLayerChecklistViewProps> = (
                                 <XCircle className="w-3.5 h-3.5" />
                                 <span>NO</span>
                               </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleItemResultChange(item.id, 'N/A')}
+                                title={t.na}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                                  isNa
+                                    ? 'bg-slate-600 text-white shadow-sm ring-2 ring-slate-400'
+                                    : 'bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-700'
+                                }`}
+                              >
+                                <MinusCircle className="w-3.5 h-3.5" />
+                                <span>N/A</span>
+                              </button>
                             </>
                           ) : (
                             <>
@@ -373,6 +412,18 @@ export const PriorLayerChecklistView: React.FC<PriorLayerChecklistViewProps> = (
                               >
                                 <XCircle className="w-3.5 h-3.5" />
                                 <span>NO</span>
+                              </div>
+
+                              {/* N/A Pill */}
+                              <div
+                                className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition ${
+                                  isNa
+                                    ? 'bg-slate-600 text-white shadow-sm ring-2 ring-slate-300'
+                                    : 'border border-slate-200 text-slate-400 opacity-40 bg-slate-50'
+                                }`}
+                              >
+                                <MinusCircle className="w-3.5 h-3.5" />
+                                <span>N/A</span>
                               </div>
                             </>
                           )}

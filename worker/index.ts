@@ -569,7 +569,7 @@ export default {
 
       // 5. Recent inspections (last 5 in department/personal)
       const { results: recentList } = await env.DB.prepare(`
-        SELECT id, department_code, inspection_code, layer, shift, mc_and_products, audit_date, score_percent, total_ok, total_no
+        SELECT id, department_code, inspection_code, layer, shift, mc_and_products, audit_date, score_percent, total_ok, total_no, total_na
         FROM inspections
         WHERE department_code = ? OR auditor_id = ?
         ORDER BY audit_date DESC, id DESC
@@ -1379,17 +1379,19 @@ export default {
           const counts: any = await env.DB.prepare(`
             SELECT 
               SUM(CASE WHEN result = 'OK' THEN 1 ELSE 0 END) as total_ok,
-              SUM(CASE WHEN result = 'NO' THEN 1 ELSE 0 END) as total_no
+              SUM(CASE WHEN result = 'NO' THEN 1 ELSE 0 END) as total_no,
+              SUM(CASE WHEN result = 'N/A' THEN 1 ELSE 0 END) as total_na
             FROM inspection_items WHERE inspection_id = ?
           `).bind(body.updatePriorInspectionId).first();
           const pOk = counts?.total_ok || 0;
           const pNo = counts?.total_no || 0;
+          const pNa = counts?.total_na || 0;
           const pTotal = pOk + pNo;
           const pScore = pTotal > 0 ? Number(((pOk / pTotal) * 100).toFixed(2)) : 100.0;
           await env.DB.prepare(`
-            UPDATE inspections SET total_ok = ?, total_no = ?, score_percent = ?, updated_at = CURRENT_TIMESTAMP
+            UPDATE inspections SET total_ok = ?, total_no = ?, total_na = ?, score_percent = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
-          `).bind(pOk, pNo, pScore, body.updatePriorInspectionId).run();
+          `).bind(pOk, pNo, pNa, pScore, body.updatePriorInspectionId).run();
         }
 
         // In-app notifications when defects found
@@ -1551,18 +1553,20 @@ export default {
       const counts: any = await env.DB.prepare(`
         SELECT 
           SUM(CASE WHEN result = 'OK' THEN 1 ELSE 0 END) as total_ok,
-          SUM(CASE WHEN result = 'NO' THEN 1 ELSE 0 END) as total_no
+          SUM(CASE WHEN result = 'NO' THEN 1 ELSE 0 END) as total_no,
+          SUM(CASE WHEN result = 'N/A' THEN 1 ELSE 0 END) as total_na
         FROM inspection_items WHERE inspection_id = ?
       `).bind(inspectionId).first();
       const pOk = counts?.total_ok || 0;
       const pNo = counts?.total_no || 0;
+      const pNa = counts?.total_na || 0;
       const pTotal = pOk + pNo;
       const pScore = pTotal > 0 ? Number(((pOk / pTotal) * 100).toFixed(2)) : 100.0;
 
       await env.DB.prepare(`
-        UPDATE inspections SET total_ok = ?, total_no = ?, score_percent = ?, updated_at = CURRENT_TIMESTAMP
+        UPDATE inspections SET total_ok = ?, total_no = ?, total_na = ?, score_percent = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
-      `).bind(pOk, pNo, pScore, inspectionId).run();
+      `).bind(pOk, pNo, pNa, pScore, inspectionId).run();
 
       // Notify assigned responsible persons for newly updated defect items
       try {
@@ -1600,6 +1604,7 @@ export default {
         message: 'Inspection items updated successfully',
         totalOk: pOk,
         totalNo: pNo,
+        totalNa: pNa,
         scorePercent: pScore
       });
     }
@@ -1877,6 +1882,7 @@ export default {
           COUNT(*) as total_inspections,
           COALESCE(SUM(total_ok), 0) as grand_total_ok,
           COALESCE(SUM(total_no), 0) as grand_total_no,
+          COALESCE(SUM(total_na), 0) as grand_total_na,
           COALESCE(ROUND(AVG(score_percent), 2), 100.0) as average_score
         FROM inspections
       `).first();

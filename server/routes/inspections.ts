@@ -497,6 +497,69 @@ router.put('/:id/datetime', (req: AuthRequest, res: Response) => {
   }
 });
 
+// 5.1 Update inspection items (e.g. Layer 2 / Layer 3 editing prior layer answers)
+router.put('/:id/items', (req: AuthRequest, res: Response) => {
+  try {
+    const inspectionId = parseInt(req.params.id, 10);
+    const itemsToUpdate = Array.isArray(req.body?.items) ? req.body.items : [];
+
+    const updateItemStmt = db.prepare(`
+      UPDATE inspection_items
+      SET result = ?, finding_topic = ?, severity = ?, action_plan = ?, responsible_person = ?, due_date = ?, image_url = ?
+      WHERE id = ? AND inspection_id = ?
+    `);
+
+    const updateAll = db.transaction((rows: any[]) => {
+      for (const it of rows) {
+        if (!it.id) continue;
+        updateItemStmt.run(
+          it.result,
+          it.finding_topic || it.findingTopic || null,
+          it.severity || null,
+          it.action_plan || it.actionPlan || null,
+          it.responsible_person || it.responsiblePerson || null,
+          it.due_date || it.dueDate || null,
+          it.image_url || it.imageUrl || null,
+          it.id,
+          inspectionId
+        );
+      }
+    });
+    updateAll(itemsToUpdate);
+
+    const counts: any = db.prepare(`
+      SELECT 
+        SUM(CASE WHEN result = 'OK' THEN 1 ELSE 0 END) as total_ok,
+        SUM(CASE WHEN result = 'NO' THEN 1 ELSE 0 END) as total_no,
+        SUM(CASE WHEN result = 'N/A' THEN 1 ELSE 0 END) as total_na
+      FROM inspection_items WHERE inspection_id = ?
+    `).get(inspectionId);
+
+    const pOk = counts?.total_ok || 0;
+    const pNo = counts?.total_no || 0;
+    const pNa = counts?.total_na || 0;
+    const pTotal = pOk + pNo;
+    const pScore = pTotal > 0 ? Number(((pOk / pTotal) * 100).toFixed(2)) : 100.0;
+
+    db.prepare(`
+      UPDATE inspections
+      SET total_ok = ?, total_no = ?, total_na = ?, score_percent = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(pOk, pNo, pNa, pScore, inspectionId);
+
+    return res.json({
+      message: 'Inspection items updated successfully',
+      totalOk: pOk,
+      totalNo: pNo,
+      totalNa: pNa,
+      scorePercent: pScore,
+    });
+  } catch (err: any) {
+    console.error('Update inspection items error:', err);
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // Update defect status ('resolved' / 'pending')
 router.patch('/defects/:id/status', (req: AuthRequest, res: Response) => {
   try {
