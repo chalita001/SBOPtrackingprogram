@@ -429,7 +429,7 @@ export const InspectionHistory: React.FC = () => {
                 <option value="WH">Warehouse (คลังสินค้า)</option>
                 <option value="QC">QC (ควบคุมคุณภาพ)</option>
                 <option value="STAMPING">Stamping (ปั๊มขึ้นรูป)</option>
-                <option value="TOOL">Toll Room (แม่พิมพ์/เครื่องมือ)</option>
+                <option value="TOOL">Tool Room (แม่พิมพ์/เครื่องมือ)</option>
                 <option value="SAFETY">Safety / EHS (ความปลอดภัย)</option>
               </select>
               <div className="absolute right-3 top-2.5 pointer-events-none text-slate-400 text-xs">▼</div>

@@ -241,6 +241,9 @@ export default {
           VALUES ('MM', 'แผนกซ่อมบำรุงแม่พิมพ์ (Mold Maintenance)', 'Mold Maintenance Department', 'Mold Maintenance and Tool Servicing')
           ON CONFLICT(code) DO UPDATE SET name_th = excluded.name_th, name_en = excluded.name_en;
         `).run();
+        await env.DB.prepare(`
+          UPDATE departments SET name_th = 'แผนกแม่พิมพ์และเครื่องมือ (Tool Room)', name_en = 'Tool Room' WHERE code = 'TOOL';
+        `).run();
 
         // Update historic registration notifications to type 'registration_alert' so regular users do not see them
         await env.DB.prepare(`
@@ -727,7 +730,12 @@ export default {
         FROM departments d
         ORDER BY d.code ASC
       `).all();
-      return jsonResponse(results);
+      const sanitized = (results || []).map((d: any) =>
+        d.code === 'TOOL'
+          ? { ...d, name_th: 'แผนกแม่พิมพ์และเครื่องมือ (Tool Room)', name_en: 'Tool Room' }
+          : d
+      );
+      return jsonResponse(sanitized);
     }
 
     // Department Machines: List (with zones) & Create

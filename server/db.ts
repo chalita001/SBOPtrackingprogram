@@ -33,6 +33,7 @@ export function initDatabase() {
     db.exec(`
       UPDATE departments SET name_th = 'แผนกฉีดขึ้นรูป (Molding)', name_en = 'Molding Department', description = 'Injection Molding Operations' WHERE code = 'MOLD';
       INSERT OR REPLACE INTO departments (code, name_th, name_en, description) VALUES ('MM', 'แผนกซ่อมบำรุงแม่พิมพ์ (Mold Maintenance)', 'Mold Maintenance Department', 'Mold Maintenance and Tool Servicing');
+      UPDATE departments SET name_th = 'แผนกแม่พิมพ์และเครื่องมือ (Tool Room)', name_en = 'Tool Room' WHERE code = 'TOOL';
     `);
 
     // Ensure checklist templates for MM & MOLD exist from master_sbop_questions.json

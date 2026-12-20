@@ -73,7 +73,7 @@ const DEFAULT_DEPARTMENTS = [
   { code: 'WH', name_th: 'แผนกคลังสินค้า (Warehouse)', name_en: 'Warehouse Department', total_questions: 41 },
   { code: 'QC', name_th: 'แผนกควบคุมคุณภาพ (QC)', name_en: 'Quality Control Department', total_questions: 37 },
   { code: 'STAMPING', name_th: 'แผนกปั๊มขึ้นรูป (Stamping)', name_en: 'Stamping Department', total_questions: 40 },
-  { code: 'TOOL', name_th: 'แผนกแม่พิมพ์และเครื่องมือ (Toll Room)', name_en: 'Toll Room', total_questions: 37 },
+  { code: 'TOOL', name_th: 'แผนกแม่พิมพ์และเครื่องมือ (Tool Room)', name_en: 'Tool Room', total_questions: 37 },
   { code: 'SAFETY', name_th: 'แผนกความปลอดภัย (Safety / EHS)', name_en: 'Safety / EHS Department', total_questions: 6 }
 ];
 
@@ -167,6 +167,9 @@ export const InspectionChecklist: React.FC<{
           }
           if (d.code === 'MM') {
             return { ...d, name_th: 'แผนกซ่อมบำรุงแม่พิมพ์ (Mold Maintenance)', name_en: 'Mold Maintenance Department' };
+          }
+          if (d.code === 'TOOL') {
+            return { ...d, name_th: 'แผนกแม่พิมพ์และเครื่องมือ (Tool Room)', name_en: 'Tool Room' };
           }
           return d;
         });
@@ -1019,7 +1022,7 @@ export const InspectionChecklist: React.FC<{
                           <option value="WH">Warehouse (คลังสินค้า)</option>
                           <option value="QC">QC (ควบคุมคุณภาพ)</option>
                           <option value="STAMPING">Stamping (ปั๊มขึ้นรูป)</option>
-                          <option value="TOOL">Toll Room (แม่พิมพ์/เครื่องมือ)</option>
+                          <option value="TOOL">Tool Room (แม่พิมพ์/เครื่องมือ)</option>
                           <option value="SAFETY">Safety / ความปลอดภัย (EHS)</option>
                         </select>
                       </div>

@@ -282,7 +282,7 @@ export const AdminDashboard: React.FC<{
                 <option value="WH" className="bg-slate-900 text-white">Warehouse</option>
                 <option value="QC" className="bg-slate-900 text-white">QC</option>
                 <option value="STAMPING" className="bg-slate-900 text-white">Stamping</option>
-                <option value="TOOL" className="bg-slate-900 text-white">Toll Room</option>
+                <option value="TOOL" className="bg-slate-900 text-white">Tool Room</option>
                 <option value="SAFETY" className="bg-slate-900 text-white">{language === 'en' ? 'Safety' : 'Safety'}</option>
               </select>
             </div>
