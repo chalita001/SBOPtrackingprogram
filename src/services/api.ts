@@ -86,9 +86,14 @@ export const api = {
   deleteMachine: (id: number) => request(`/machines/${id}`, { method: 'DELETE' }),
 
   // Checklist Templates
-  getChecklistTemplates: (deptCode: string, layer?: string) => {
-    const query = layer ? `?layer=${encodeURIComponent(layer)}` : '';
-    return request(`/checklist/templates/${deptCode}${query}`);
+  getChecklistTemplates: (deptCode: string, layer?: string, options?: { includeLayer1?: boolean }) => {
+    const params = new URLSearchParams();
+    if (layer) params.set('layer', layer);
+    if (options?.includeLayer1 !== undefined) {
+      params.set('includeLayer1', String(options.includeLayer1));
+    }
+    const qs = params.toString();
+    return request(`/checklist/templates/${deptCode}${qs ? `?${qs}` : ''}`);
   },
   createChecklistTemplate: (data: any) =>
     request('/checklist/templates', { method: 'POST', body: JSON.stringify(data) }),

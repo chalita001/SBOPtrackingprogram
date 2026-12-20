@@ -404,6 +404,22 @@ export const ChecklistManagerModal: React.FC<ChecklistManagerModalProps> = ({
 
         {/* Content Body: Question List */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-3">
+          {(selectedLayer === 'Layer 2' || selectedLayer === 'Layer 3' || selectedLayer === 'All') && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-orange-50/90 border border-orange-200 text-orange-950 text-xs flex items-start gap-2">
+              <Layers className="w-4 h-4 text-[#F37021] shrink-0 mt-0.5" />
+              <div className="leading-relaxed">
+                <strong>
+                  {language === 'th' ? 'ระบบตรวจเช็คซ้ำอัตโนมัติ (Layer 1 Re-check): ' : 'Auto Layer 1 Re-check: '}
+                </strong>
+                <span>
+                  {language === 'th'
+                    ? 'รายการตรวจเช็คของ Layer 1 ทั้งหมดจะถูกนำไปแสดงในแบบฟอร์มของ Layer 2 และ Layer 3 โดยอัตโนมัติเพื่อเป็นการตรวจเช็คซ้ำ ไม่จำเป็นต้องเพิ่มข้อ Layer 1 ซ้ำใน Layer 2 หรือ Layer 3 (แก้ไขที่ Layer 1 ที่เดียวมีผลครบทุก Layer)'
+                    : 'All Layer 1 checklist items are automatically included in Layer 2 and Layer 3 forms for on-site re-checking. No need to duplicate Layer 1 items into Layer 2 or Layer 3.'}
+                </span>
+              </div>
+            </div>
+          )}
+
           {loading ? (
             <div className="py-16 text-center text-slate-500 text-xs flex flex-col items-center justify-center gap-2">
               <RefreshCw className="w-6 h-6 animate-spin text-[#F37021]" />

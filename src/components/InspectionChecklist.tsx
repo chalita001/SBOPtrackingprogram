@@ -45,10 +45,13 @@ import { localizeQuestion, localizeCategory, localizeSubcategory, localizeMethod
 interface ChecklistItemState {
   templateItemId: number;
   question: string;
+  questionThRaw?: string;
   category: string;
   subcategory?: string;
   method?: string;
   layer: string;
+  sourceLayer: string;
+  isRecheck: boolean;
   result: 'OK' | 'NO' | 'N/A' | '';
   findingTopic: string;
   severity: 'Minor' | 'Major';
@@ -378,29 +381,83 @@ export const InspectionChecklist: React.FC<{
     setLoading(true);
     setFeedback(null);
 
-    api.getChecklistTemplates(departmentCode, layer)
-      .then((data) => {
-        if (!isMounted) return;
-        let rawItems = data.items || [];
-        
-        // Robust fallback: if backend returns 0 items for MM or MOLD, load bundled official questions
-        if (rawItems.length === 0) {
-          if (departmentCode === 'MM') {
-            rawItems = MM_CHECKLIST_QUESTIONS.filter((q) => !layer || q.layer === layer);
-          } else if (departmentCode === 'MOLD') {
-            rawItems = MOLD_CHECKLIST_QUESTIONS.filter((q) => !layer || q.layer === layer);
-          }
-        }
+    const isHigherLayer = layer === 'Layer 2' || layer === 'Layer 3';
 
-        const initialItems: ChecklistItemState[] = rawItems.map((tmpl: any) => ({
+    const combineWithLayer1Recheck = (ownAndMaybeL1: any[], extraLayer1: any[] = []) => {
+      if (!isHigherLayer) {
+        return ownAndMaybeL1.map((tmpl: any) => ({
+          ...tmpl,
+          source_layer: tmpl.source_layer || tmpl.layer || layer,
+          is_recheck: false,
+        }));
+      }
+
+      const combinedRaw = [...ownAndMaybeL1, ...extraLayer1];
+      const ownItems = combinedRaw
+        .filter((tmpl: any) => {
+          const srcLayer = tmpl.source_layer || tmpl.layer;
+          return !tmpl.is_recheck && srcLayer === layer;
+        })
+        .map((tmpl: any) => ({ ...tmpl, source_layer: layer, is_recheck: false }));
+
+      const seenIds = new Set(ownItems.map((it: any) => it.id));
+      const seenQuestions = new Set(
+        ownItems
+          .map((it: any) => String(it.question_th || it.question || '').trim().toLowerCase())
+          .filter(Boolean)
+      );
+
+      const recheckItems: any[] = [];
+      for (const tmpl of combinedRaw) {
+        const srcLayer = tmpl.source_layer || tmpl.layer;
+        if (!tmpl.is_recheck && srcLayer !== 'Layer 1') continue;
+        if (seenIds.has(tmpl.id)) continue;
+        const normQ = String(tmpl.question_th || tmpl.question || '').trim().toLowerCase();
+        if (normQ && seenQuestions.has(normQ)) continue;
+        seenIds.add(tmpl.id);
+        if (normQ) seenQuestions.add(normQ);
+        recheckItems.push({ ...tmpl, source_layer: 'Layer 1', is_recheck: true });
+      }
+
+      return [...ownItems, ...recheckItems];
+    };
+
+    const getEmbeddedFallback = () => {
+      const sourceList =
+        departmentCode === 'MM'
+          ? MM_CHECKLIST_QUESTIONS
+          : departmentCode === 'MOLD'
+          ? MOLD_CHECKLIST_QUESTIONS
+          : [];
+      if (sourceList.length === 0) return [];
+      if (!isHigherLayer) {
+        return sourceList.filter((q) => !layer || q.layer === layer);
+      }
+      return combineWithLayer1Recheck(
+        sourceList.filter((q) => q.layer === layer || q.layer === 'Layer 1')
+      );
+    };
+
+    const mapTemplatesToState = (rawList: any[]): ChecklistItemState[] =>
+      rawList.map((tmpl: any) => {
+        const srcLayer = tmpl.source_layer || tmpl.layer || layer;
+        const isRecheck = Boolean(tmpl.is_recheck || (isHigherLayer && srcLayer === 'Layer 1'));
+        return {
           templateItemId: tmpl.id,
-          question: language === 'en'
-            ? (tmpl.question_en || localizeQuestion(tmpl.question_th, 'en'))
-            : (tmpl.question_th || tmpl.question_en),
+          question:
+            language === 'en'
+              ? tmpl.question_en || localizeQuestion(tmpl.question_th, 'en')
+              : tmpl.question_th || tmpl.question_en,
+          questionThRaw: tmpl.question_th || '',
           category: localizeCategory(tmpl.category || 'General', language),
           subcategory: localizeSubcategory(tmpl.subcategory || '', language),
-          method: localizeMethod(tmpl.method || (language === 'th' ? 'สังเกตและตรวจสอบ' : 'Observe & Audit'), language),
-          layer: tmpl.layer || layer,
+          method: localizeMethod(
+            tmpl.method || (language === 'th' ? 'สังเกตและตรวจสอบ' : 'Observe & Audit'),
+            language
+          ),
+          layer, // Always stamp active audit layer so Layer 2/3 records & defects track accurately
+          sourceLayer: srcLayer,
+          isRecheck,
           result: '', // Starts unselected: auditor must choose OK, NO, or N/A manually
           findingTopic: '',
           severity: 'Minor',
@@ -412,48 +469,59 @@ export const InspectionChecklist: React.FC<{
           imageUrl: '',
           imageKey: '',
           uploadingImage: false,
-        }));
-        setItems(initialItems);
-      })
-      .catch((err) => {
+        };
+      });
+
+    (async () => {
+      try {
+        const data = await api.getChecklistTemplates(departmentCode, layer, {
+          includeLayer1: isHigherLayer,
+        });
         if (!isMounted) return;
-        let fallbackItems: any[] = [];
-        if (departmentCode === 'MM') {
-          fallbackItems = MM_CHECKLIST_QUESTIONS.filter((q) => !layer || q.layer === layer);
-        } else if (departmentCode === 'MOLD') {
-          fallbackItems = MOLD_CHECKLIST_QUESTIONS.filter((q) => !layer || q.layer === layer);
+
+        let rawItems: any[] = data.items || [];
+
+        // Defensive client-side merge if backend didn't include Layer 1 re-check items yet
+        if (
+          isHigherLayer &&
+          rawItems.length > 0 &&
+          !rawItems.some((q: any) => q.is_recheck || q.source_layer === 'Layer 1' || q.layer === 'Layer 1')
+        ) {
+          try {
+            const l1Data = await api.getChecklistTemplates(departmentCode, 'Layer 1');
+            if (!isMounted) return;
+            rawItems = combineWithLayer1Recheck(rawItems, l1Data?.items || []);
+          } catch (l1Err) {
+            console.warn('Failed to load Layer 1 templates for re-check:', l1Err);
+            rawItems = combineWithLayer1Recheck(rawItems);
+          }
+        } else {
+          rawItems = combineWithLayer1Recheck(rawItems);
         }
 
-        if (fallbackItems.length > 0) {
-          const initialItems: ChecklistItemState[] = fallbackItems.map((tmpl: any) => ({
-            templateItemId: tmpl.id,
-            question: language === 'en'
-              ? (tmpl.question_en || localizeQuestion(tmpl.question_th, 'en'))
-              : (tmpl.question_th || tmpl.question_en),
-            category: localizeCategory(tmpl.category || 'General', language),
-            subcategory: localizeSubcategory(tmpl.subcategory || '', language),
-            method: localizeMethod(tmpl.method || (language === 'th' ? 'สังเกตและตรวจสอบ' : 'Observe & Audit'), language),
-            layer: tmpl.layer || layer,
-            result: '',
-            findingTopic: '',
-            severity: 'Minor',
-            actionPlan: '',
-            responsiblePerson: '',
-            responsibleDept: departmentCode,
-            isCustomResponsible: false,
-            dueDate: new Date(Date.now() + 3 * 86400000).toISOString().split('T')[0],
-            imageUrl: '',
-            imageKey: '',
-            uploadingImage: false,
-          }));
-          setItems(initialItems);
-        } else {
-          setFeedback({ text: (language === 'th' ? 'ไม่สามารถโหลดรายการตรวจเช็คได้: ' : 'Failed to load checklist: ') + err.message, type: 'error' });
+        // Robust fallback: if backend returns 0 items for MM or MOLD, load bundled official questions
+        if (rawItems.length === 0) {
+          rawItems = getEmbeddedFallback();
         }
-      })
-      .finally(() => {
+
+        setItems(mapTemplatesToState(rawItems));
+      } catch (err: any) {
+        if (!isMounted) return;
+        const fallbackItems = getEmbeddedFallback();
+        if (fallbackItems.length > 0) {
+          setItems(mapTemplatesToState(fallbackItems));
+        } else {
+          setFeedback({
+            text:
+              (language === 'th' ? 'ไม่สามารถโหลดรายการตรวจเช็คได้: ' : 'Failed to load checklist: ') +
+              err.message,
+            type: 'error',
+          });
+        }
+      } finally {
         if (isMounted) setLoading(false);
-      });
+      }
+    })();
 
     return () => {
       isMounted = false;
@@ -551,8 +619,8 @@ export const InspectionChecklist: React.FC<{
     if (isL1CodeTaken) {
       setFeedback({
         text: language === 'th'
-          ? `รหัสเอกสาร #${inspectionCode} ได้รับการตรวจโดย Layer 1 ไปแล้ว (${selectedCodeObj?.layer1_auditor || ''}) — ใน Layer 1 ตรวจได้เพียงครั้งเดียวต่อรหัส ไม่สามารถสร้างซ้ำได้ กรุณาใช้รหัสใหม่ เช่น #${nextAvailableCode}`
-          : `Document Code #${inspectionCode} has already been inspected by Layer 1. Each code can only be audited once by Layer 1. Please use a new code like #${nextAvailableCode}.`,
+          ? `รหัสเอกสาร #${inspectionCode} ได้รับการตรวจโดย Layer 1 ไปแล้ว (${selectedCodeObj?.layer1_auditor || ''}) — ใน Layer 1 ตรวจได้เพียงครั้งเดียวต่อรหัส ไม่สามารถสร้างซ้ำได้ กรุณาใช้รหัสใหม่ เช่น #${globalNextCode}`
+          : `Document Code #${inspectionCode} has already been inspected by Layer 1. Each code can only be audited once by Layer 1. Please use a new code like #${globalNextCode}.`,
         type: 'error'
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -636,7 +704,7 @@ export const InspectionChecklist: React.FC<{
         previousFindings,
         items: items.map((i) => ({
           templateItemId: i.templateItemId,
-          layer: i.layer,
+          layer,
           category: i.category,
           subcategory: i.subcategory,
           question: i.question,
@@ -656,6 +724,7 @@ export const InspectionChecklist: React.FC<{
       setMcAndProducts('');
       setSelectedZone('');
       setShift('');
+      const defaultDueDate = new Date(Date.now() + 3 * 86400000).toISOString().split('T')[0];
       setItems((prev) => prev.map((item) => ({
         ...item,
         result: '',
@@ -663,7 +732,7 @@ export const InspectionChecklist: React.FC<{
         severity: 'Minor',
         actionPlan: '',
         responsiblePerson: '',
-        dueDate: '',
+        dueDate: defaultDueDate,
         imageUrl: '',
         imageKey: '',
       })));
@@ -696,13 +765,408 @@ export const InspectionChecklist: React.FC<{
     }
   };
 
-  // Group items by Category
-  const categorizedItems: Record<string, ChecklistItemState[]> = {};
-  items.forEach((item) => {
-    const cat = item.category || (language === 'en' ? 'General Requirement' : 'ข้อกำหนดทั่วไป');
-    if (!categorizedItems[cat]) categorizedItems[cat] = [];
-    categorizedItems[cat].push(item);
-  });
+  // Group items with their original array indices, split into own-layer vs Layer 1 re-check items
+  type IndexedChecklistItem = { item: ChecklistItemState; index: number };
+
+  const indexedItems: IndexedChecklistItem[] = items.map((item, index) => ({ item, index }));
+  const ownLayerIndexed = indexedItems.filter(({ item }) => !item.isRecheck);
+  const recheckIndexed = indexedItems.filter(({ item }) => item.isRecheck);
+
+  const groupByCategory = (list: IndexedChecklistItem[]): Record<string, IndexedChecklistItem[]> => {
+    const grouped: Record<string, IndexedChecklistItem[]> = {};
+    list.forEach((entry) => {
+      const cat = entry.item.category || (language === 'en' ? 'General Requirement' : 'ข้อกำหนดทั่วไป');
+      if (!grouped[cat]) grouped[cat] = [];
+      grouped[cat].push(entry);
+    });
+    return grouped;
+  };
+
+  const ownCategorizedItems = groupByCategory(ownLayerIndexed);
+  const recheckCategorizedItems = groupByCategory(recheckIndexed);
+
+  const ownCompletedCount = ownLayerIndexed.filter(({ item }) => Boolean(item.result)).length;
+  const recheckCompletedCount = recheckIndexed.filter(({ item }) => Boolean(item.result)).length;
+
+  // Match prior layer answer (for non-intrusive reference badge during Layer 2/3 re-check)
+  const findPriorAnswer = (priorInspection: any, targetItem: ChecklistItemState) => {
+    const priorItems = priorInspection?.items;
+    if (!Array.isArray(priorItems) || priorItems.length === 0) return null;
+    const byTemplateId = priorItems.find(
+      (p: any) => p.template_item_id && Number(p.template_item_id) === Number(targetItem.templateItemId)
+    );
+    if (byTemplateId) return byTemplateId;
+    const normQ = (targetItem.question || '').trim().toLowerCase();
+    const normTh = (targetItem.questionThRaw || '').trim().toLowerCase();
+    return (
+      priorItems.find((p: any) => {
+        const pq = String(p.question || '').trim().toLowerCase();
+        return (normQ && pq === normQ) || (normTh && pq === normTh);
+      }) || null
+    );
+  };
+
+  const renderCategoryCards = (groupedMap: Record<string, IndexedChecklistItem[]>, sectionKey: string) =>
+    Object.entries(groupedMap).map(([categoryName, catEntries]) => (
+      <div
+        key={`${sectionKey}-${categoryName}`}
+        className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm"
+      >
+        {/* Category Header */}
+        <div className="bg-slate-100 px-5 py-3 border-b border-slate-200 flex items-center justify-between">
+          <div className="font-bold text-slate-800 text-xs tracking-wide uppercase flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-[#F37021]"></span>
+            <span>{categoryName}</span>
+          </div>
+          <span className="text-[11px] font-medium text-slate-500">
+            {catEntries.length} {t.itemsCountUnit}
+          </span>
+        </div>
+
+        {/* Items list */}
+        <div className="divide-y divide-slate-100">
+          {catEntries.map(({ item, index: itemIndex }) => {
+            const isDefect = item.result === 'NO';
+            const isNa = item.result === 'N/A';
+            const priorL1 =
+              item.isRecheck && (layer === 'Layer 2' || layer === 'Layer 3')
+                ? findPriorAnswer(priorLayersData?.layer1, item)
+                : null;
+            const priorL2 =
+              item.isRecheck && layer === 'Layer 3'
+                ? findPriorAnswer(priorLayersData?.layer2, item)
+                : null;
+
+            return (
+              <div
+                key={`${sectionKey}-${item.templateItemId}-${itemIndex}`}
+                className={`p-4 transition ${
+                  isDefect
+                    ? 'bg-red-50/40 border-l-4 border-l-red-500'
+                    : isNa
+                    ? 'bg-slate-50/70 border-l-4 border-l-slate-400'
+                    : 'hover:bg-slate-50/50'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  {/* Question text */}
+                  <div className="flex-1 space-y-1">
+                    {(item.subcategory || priorL1 || priorL2) && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {item.subcategory && (
+                          <div className="text-[11px] font-semibold text-[#F37021] bg-orange-50 inline-block px-2 py-0.5 rounded">
+                            {item.subcategory}
+                          </div>
+                        )}
+                        {priorL1 && (
+                          <span
+                            title={
+                              priorL1.result === 'NO' && priorL1.finding_topic
+                                ? `Layer 1: ${priorL1.finding_topic}`
+                                : language === 'th'
+                                ? `ผลตรวจเดิมจาก Layer 1: ${priorL1.result}`
+                                : `Prior Layer 1 result: ${priorL1.result}`
+                            }
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              priorL1.result === 'OK'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : priorL1.result === 'NO'
+                                ? 'bg-red-50 text-red-700 border-red-200'
+                                : 'bg-slate-100 text-slate-600 border-slate-200'
+                            }`}
+                          >
+                            L1: {priorL1.result}
+                          </span>
+                        )}
+                        {priorL2 && (
+                          <span
+                            title={
+                              priorL2.result === 'NO' && priorL2.finding_topic
+                                ? `Layer 2: ${priorL2.finding_topic}`
+                                : language === 'th'
+                                ? `ผลตรวจเดิมจาก Layer 2: ${priorL2.result}`
+                                : `Prior Layer 2 result: ${priorL2.result}`
+                            }
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              priorL2.result === 'OK'
+                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                : priorL2.result === 'NO'
+                                ? 'bg-red-50 text-red-700 border-red-200'
+                                : 'bg-slate-100 text-slate-600 border-slate-200'
+                            }`}
+                          >
+                            L2: {priorL2.result}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <p className="text-xs text-slate-800 font-medium leading-relaxed">
+                      {item.question}
+                    </p>
+                  </div>
+
+                  {/* Evaluation Buttons: OK / NO / N/A */}
+                  <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-start">
+                    <button
+                      type="button"
+                      onClick={() => handleResultChange(itemIndex, 'OK')}
+                      className={`px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                        item.result === 'OK'
+                          ? 'bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-400'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>OK</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleResultChange(itemIndex, 'NO')}
+                      className={`px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                        item.result === 'NO'
+                          ? 'bg-red-600 text-white shadow-sm ring-2 ring-red-400'
+                          : 'bg-slate-100 text-slate-600 hover:bg-red-50 hover:text-red-700'
+                      }`}
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      <span>NO</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleResultChange(itemIndex, 'N/A')}
+                      title={t.na}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                        item.result === 'N/A'
+                          ? 'bg-slate-600 text-white shadow-sm ring-2 ring-slate-400'
+                          : 'bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-700'
+                      }`}
+                    >
+                      <MinusCircle className="w-3.5 h-3.5" />
+                      <span>N/A</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* When NO: Defect Form + Photo Upload to Cloudflare R2 */}
+                {isDefect && (
+                  <div className="mt-3.5 pt-3.5 border-t border-red-200 bg-red-50/70 p-4 rounded-xl space-y-3 animate-fadeIn">
+                    <div className="flex items-center justify-between text-xs font-bold text-red-800">
+                      <span className="flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 text-red-600" />
+                        <span>{t.defectDetails}</span>
+                      </span>
+                    </div>
+
+                    {/* Finding topic */}
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        {t.findingTopic} *
+                      </label>
+                      <input
+                        type="text"
+                        required={isDefect}
+                        value={item.findingTopic}
+                        onChange={(e) => handleItemFieldChange(itemIndex, 'findingTopic', e.target.value)}
+                        placeholder={t.findingPlaceholder}
+                        className="w-full px-3 py-1.5 bg-white border border-red-300 rounded-lg text-xs text-slate-800 focus:ring-2 focus:ring-red-400"
+                      />
+                    </div>
+
+                    {/* Notice: Requirement 3 — Action plan and preventive measures are entered when fixing/resolving the defect */}
+                    <div className="p-2.5 bg-amber-50 border border-amber-200/80 rounded-xl text-[11px] text-amber-900 flex items-start gap-2">
+                      <Sparkles className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold text-amber-950">
+                          {language === 'th' ? 'แนวทางแก้ไข & มาตรการป้องกัน:' : 'Action Plan / Preventive Measures:'}
+                        </span>
+                        <p className="text-[11px] text-amber-800 mt-0.5 leading-relaxed">
+                          {language === 'th'
+                            ? 'จะระบุโดยผู้รับผิดชอบเมื่อทำการแก้ไขปัญหาหน้างาน (พร้อมแนบรูปภาพหลังแก้ไข After Fix ในหน้ารายการข้อผิดปกติ)'
+                            : 'To be filled by the responsible person during corrective action with an After-Fix photo.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* ผู้รับผิดชอบ: แผนก > userในแผนก */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
+                      {/* 1. แผนกของผู้รับผิดชอบ */}
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1 flex items-center gap-1">
+                          <Building2 className="w-3 h-3 text-[#F37021]" />
+                          <span>{language === 'en' ? 'Responsible Dept' : 'แผนกผู้รับผิดชอบ'} *</span>
+                        </label>
+                        <select
+                          value={item.responsibleDept || departmentCode}
+                          onChange={(e) => {
+                            const newDept = e.target.value;
+                            handleItemFieldChange(itemIndex, 'responsibleDept', newDept);
+                            const deptUsers = usersDirectory.filter((u) => u.department === newDept);
+                            if (deptUsers.length > 0) {
+                              handleItemFieldChange(itemIndex, 'responsiblePerson', `${deptUsers[0].first_name} ${deptUsers[0].last_name}`);
+                              handleItemFieldChange(itemIndex, 'isCustomResponsible', false);
+                            } else {
+                              handleItemFieldChange(itemIndex, 'responsiblePerson', '');
+                            }
+                          }}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-[#F37021]"
+                        >
+                          <option value="MOLD">Molding (แผนกฉีดขึ้นรูป)</option>
+                          <option value="MM">Mold Maintenance (แผนกซ่อมบำรุงแม่พิมพ์)</option>
+                          <option value="FACILITY">Facility (สาธารณูปโภค)</option>
+                          <option value="ASSY">Assembly (แผนกประกอบ)</option>
+                          <option value="WH">Warehouse (คลังสินค้า)</option>
+                          <option value="QC">QC (ควบคุมคุณภาพ)</option>
+                          <option value="STAMPING">Stamping (ปั๊มขึ้นรูป)</option>
+                          <option value="TOOL">Toll Room (แม่พิมพ์/เครื่องมือ)</option>
+                          <option value="SAFETY">Safety / ความปลอดภัย (EHS)</option>
+                        </select>
+                      </div>
+
+                      {/* 2. ผู้รับผิดชอบ (User ในแผนก) */}
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[11px] font-semibold text-slate-700 flex items-center gap-1">
+                            <User className="w-3 h-3 text-[#F37021]" />
+                            <span>{language === 'en' ? 'Responsible User' : 'ผู้รับผิดชอบ (User ในแผนก)'} *</span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextCustom = !item.isCustomResponsible;
+                              handleItemFieldChange(itemIndex, 'isCustomResponsible', nextCustom);
+                              if (nextCustom) handleItemFieldChange(itemIndex, 'responsiblePerson', '');
+                            }}
+                            className="text-[10px] text-[#F37021] hover:text-[#DE5F14] underline font-medium"
+                          >
+                            {item.isCustomResponsible
+                              ? (language === 'en' ? '← Select from list' : '← เลือกจากรายชื่อ')
+                              : (language === 'en' ? '✏️ Type custom' : '✏️ ระบุชื่ออื่น')}
+                          </button>
+                        </div>
+
+                        {item.isCustomResponsible ? (
+                          <input
+                            type="text"
+                            value={item.responsiblePerson}
+                            onChange={(e) => handleItemFieldChange(itemIndex, 'responsiblePerson', e.target.value)}
+                            placeholder={language === 'en' ? 'Type contractor / external name...' : 'ระบุชื่อพนักงาน หรือผู้รับเหมา...'}
+                            className="w-full px-3 py-1.5 bg-white border border-amber-300 rounded-lg text-xs text-slate-800 focus:ring-2 focus:ring-amber-400"
+                          />
+                        ) : (
+                          <select
+                            value={item.responsiblePerson}
+                            onChange={(e) => {
+                              if (e.target.value === '__custom__') {
+                                handleItemFieldChange(itemIndex, 'isCustomResponsible', true);
+                                handleItemFieldChange(itemIndex, 'responsiblePerson', '');
+                              } else {
+                                handleItemFieldChange(itemIndex, 'responsiblePerson', e.target.value);
+                              }
+                            }}
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-[#F37021]"
+                          >
+                            <option value="">{language === 'en' ? '-- Select User in Dept --' : '-- เลือกผู้รับผิดชอบในแผนก --'}</option>
+                            {usersDirectory
+                              .filter((u) => u.department === (item.responsibleDept || departmentCode))
+                              .map((u) => (
+                                <option key={u.id} value={`${u.first_name} ${u.last_name}`}>
+                                  {u.first_name} {u.last_name} (@{u.username}) {u.position ? `— ${u.position}` : ''}
+                                </option>
+                              ))}
+                            {usersDirectory.filter((u) => u.department === (item.responsibleDept || departmentCode)).length === 0 && (
+                              <option value="" disabled>
+                                {language === 'en' ? '(No users registered in this dept)' : '(ยังไม่มี User ลงทะเบียนในแผนกนี้)'}
+                              </option>
+                            )}
+                            <option value="__custom__">
+                              {language === 'en' ? '✏️ Specify other / external person...' : '✏️ ระบุชื่ออื่น / ผู้รับเหมา...'}
+                            </option>
+                          </select>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          {t.dueDate}
+                        </label>
+                        <input
+                          type="date"
+                          value={item.dueDate}
+                          onChange={(e) => handleItemFieldChange(itemIndex, 'dueDate', e.target.value)}
+                          className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-800"
+                        />
+                      </div>
+
+                      {/* Photo Upload Button for Cloudflare R2 */}
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          {t.attachPhoto}
+                        </label>
+                        {item.imageUrl ? (
+                          <div className="flex items-center gap-2 p-1.5 bg-white border border-emerald-300 rounded-lg">
+                            <img
+                              src={normalizeImageUrl(item.imageUrl)}
+                              alt="Defect"
+                              className="w-10 h-10 object-cover rounded shadow-sm"
+                            />
+                            <div className="flex-1 truncate">
+                              <div className="text-[11px] font-bold text-emerald-700 flex items-center gap-1">
+                                <Check className="w-3 h-3" />
+                                <span>{t.photoUploaded}</span>
+                              </div>
+                              <a
+                                href={normalizeImageUrl(item.imageUrl)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[10px] text-[#F37021] hover:underline block truncate"
+                              >
+                                {item.imageUrl}
+                              </a>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemovePhoto(itemIndex)}
+                              className="p-1 rounded text-red-500 hover:bg-red-50"
+                              title={t.removePhoto}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ) : (
+                          <label className="flex items-center justify-center gap-2 px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer shadow-sm transition">
+                            <Camera className="w-4 h-4 text-[#F37021]" />
+                            <span>
+                              {item.uploadingImage
+                                ? (language === 'en' ? 'Uploading to Cloudflare R2...' : 'กำลังอัปโหลดไปยัง Cloudflare R2...')
+                                : t.takePhoto}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              className="hidden"
+                              disabled={item.uploadingImage}
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) handlePhotoUpload(itemIndex, file);
+                              }}
+                            />
+                          </label>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    ));
 
   return (
     <div className="space-y-6">
@@ -1214,7 +1678,7 @@ export const InspectionChecklist: React.FC<{
                   layerTitle="Layer 1 (Leader)"
                   inspectionCode={inspectionCode}
                   departmentCode={departmentCode}
-                  defaultExpanded={true}
+                  defaultExpanded={false}
                   onRefresh={() => {
                     api.getPriorLayers(departmentCode, year, month, inspectionCode).then(setPriorLayersData).catch(console.error);
                   }}
@@ -1326,7 +1790,7 @@ export const InspectionChecklist: React.FC<{
                         layerTitle="Layer 2 (Supervisor)"
                         inspectionCode={inspectionCode}
                         departmentCode={departmentCode}
-                        defaultExpanded={true}
+                        defaultExpanded={false}
                         onRefresh={() => {
                           api.getPriorLayers(departmentCode, year, month, inspectionCode).then(setPriorLayersData).catch(console.error);
                         }}
@@ -1408,313 +1872,87 @@ export const InspectionChecklist: React.FC<{
               <div className="text-center py-12 bg-slate-50 rounded-2xl border border-slate-200 text-slate-500 text-xs">
                 {t.noQuestionsInLayer}
               </div>
-            ) : (
-              Object.entries(categorizedItems).map(([categoryName, catItems]) => (
-                <div key={categoryName} className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
-                  {/* Category Header */}
-                  <div className="bg-slate-100 px-5 py-3 border-b border-slate-200 flex items-center justify-between">
-                    <div className="font-bold text-slate-800 text-xs tracking-wide uppercase flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-[#F37021]"></span>
-                      <span>{categoryName}</span>
+            ) : recheckIndexed.length > 0 ? (
+              <div className="space-y-8">
+                {/* Part 1: Layer 2 / Layer 3 Systems Audit Questions */}
+                {ownLayerIndexed.length > 0 && (
+                  <div className="space-y-4">
+                    <div
+                      className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-2xl border ${
+                        layer === 'Layer 2'
+                          ? 'bg-indigo-50/80 border-indigo-200 text-indigo-950'
+                          : 'bg-purple-50/80 border-purple-200 text-purple-950'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold text-white ${
+                            layer === 'Layer 2' ? 'bg-indigo-600' : 'bg-purple-600'
+                          }`}
+                        >
+                          {language === 'th' ? 'ส่วนที่ 1' : 'Part 1'}
+                        </span>
+                        <div>
+                          <h3 className="text-xs sm:text-sm font-bold">
+                            {layer === 'Layer 2'
+                              ? language === 'th'
+                                ? 'หัวข้อตรวจประเมินระบบ Layer 2 (Supervisor Systems Audit)'
+                                : 'Layer 2 Systems Audit (Supervisor)'
+                              : language === 'th'
+                              ? 'หัวข้อตรวจประเมินระบบ Layer 3 (Manager Systems Audit)'
+                              : 'Layer 3 Systems Audit (Manager)'}
+                          </h3>
+                        </div>
+                      </div>
+                      <span className="text-xs font-bold px-3 py-1 rounded-full bg-white border border-slate-200 text-slate-700 self-start sm:self-center shrink-0">
+                        {ownCompletedCount} / {ownLayerIndexed.length} {t.itemsCountUnit}
+                      </span>
                     </div>
-                    <span className="text-[11px] font-medium text-slate-500">
-                      {catItems.length} {t.itemsCountUnit}
+
+                    <div className="space-y-4">
+                      {renderCategoryCards(ownCategorizedItems, 'own')}
+                    </div>
+                  </div>
+                )}
+
+                {/* Part 2: Layer 1 On-site Re-check Checklist */}
+                <div className="space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3.5 rounded-2xl bg-gradient-to-r from-orange-50 to-amber-50 border-2 border-orange-200 text-slate-900">
+                    <div className="flex items-start sm:items-center gap-2.5">
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-[#F37021] text-white shrink-0 mt-0.5 sm:mt-0">
+                        {ownLayerIndexed.length > 0
+                          ? language === 'th'
+                            ? 'ส่วนที่ 2'
+                            : 'Part 2'
+                          : language === 'th'
+                          ? 'ตรวจเช็คซ้ำ'
+                          : 'Re-check'}
+                      </span>
+                      <div>
+                        <h3 className="text-xs sm:text-sm font-bold text-slate-900">
+                          {language === 'th'
+                            ? 'การตรวจเช็คซ้ำหน้างานแบบเดียวกับ Layer 1 (Layer 1 Re-check)'
+                            : 'On-site Re-check Checklist (Same as Layer 1)'}
+                        </h3>
+                        <p className="text-[11px] text-slate-600 mt-0.5">
+                          {language === 'th'
+                            ? 'ตรวจเช็คซ้ำทุกรายการเหมือน Layer 1 เพื่อทวนสอบความปลอดภัยหน้างานจริง (เลือก OK / NO / N/A ให้ครบทุกข้อ)'
+                            : 'Re-verify every on-site Layer 1 safety item independently (select OK / NO / N/A for all items)'}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-xs font-bold px-3 py-1 rounded-full bg-white border border-orange-200 text-[#F37021] self-start sm:self-center shrink-0">
+                      {recheckCompletedCount} / {recheckIndexed.length} {t.itemsCountUnit}
                     </span>
                   </div>
 
-                  {/* Items list */}
-                  <div className="divide-y divide-slate-100">
-                    {catItems.map((item) => {
-                      const itemIndex = items.findIndex((i) => i.templateItemId === item.templateItemId);
-                      const isDefect = item.result === 'NO';
-                      const isNa = item.result === 'N/A';
-
-                      return (
-                        <div
-                          key={item.templateItemId}
-                          className={`p-4 transition ${
-                            isDefect
-                              ? 'bg-red-50/40 border-l-4 border-l-red-500'
-                              : isNa
-                              ? 'bg-slate-50/70 border-l-4 border-l-slate-400'
-                              : 'hover:bg-slate-50/50'
-                          }`}
-                        >
-                          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                            {/* Question text */}
-                            <div className="flex-1 space-y-1">
-                              {item.subcategory && (
-                                <div className="text-[11px] font-semibold text-[#F37021] bg-orange-50 inline-block px-2 py-0.5 rounded">
-                                  {item.subcategory}
-                                </div>
-                              )}
-                              <p className="text-xs text-slate-800 font-medium leading-relaxed">
-                                {item.question}
-                              </p>
-                            </div>
-
-                            {/* Evaluation Buttons: OK / NO / N/A */}
-                            <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-start">
-                              <button
-                                type="button"
-                                onClick={() => handleResultChange(itemIndex, 'OK')}
-                                className={`px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
-                                  item.result === 'OK'
-                                    ? 'bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-400'
-                                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                                }`}
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>OK</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleResultChange(itemIndex, 'NO')}
-                                className={`px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
-                                  item.result === 'NO'
-                                    ? 'bg-red-600 text-white shadow-sm ring-2 ring-red-400'
-                                    : 'bg-slate-100 text-slate-600 hover:bg-red-50 hover:text-red-700'
-                                }`}
-                              >
-                                <XCircle className="w-3.5 h-3.5" />
-                                <span>NO</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleResultChange(itemIndex, 'N/A')}
-                                title={t.na}
-                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
-                                  item.result === 'N/A'
-                                    ? 'bg-slate-600 text-white shadow-sm ring-2 ring-slate-400'
-                                    : 'bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-700'
-                                }`}
-                              >
-                                <MinusCircle className="w-3.5 h-3.5" />
-                                <span>N/A</span>
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* When NO: Defect Form + Photo Upload to Cloudflare R2 */}
-                          {isDefect && (
-                            <div className="mt-3.5 pt-3.5 border-t border-red-200 bg-red-50/70 p-4 rounded-xl space-y-3 animate-fadeIn">
-                              <div className="flex items-center justify-between text-xs font-bold text-red-800">
-                                <span className="flex items-center gap-1.5">
-                                  <AlertTriangle className="w-4 h-4 text-red-600" />
-                                  <span>{t.defectDetails}</span>
-                                </span>
-                              </div>
-
-                              {/* Finding topic */}
-                              <div>
-                                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                                  {t.findingTopic} *
-                                </label>
-                                <input
-                                  type="text"
-                                  required={isDefect}
-                                  value={item.findingTopic}
-                                  onChange={(e) => handleItemFieldChange(itemIndex, 'findingTopic', e.target.value)}
-                                  placeholder={t.findingPlaceholder}
-                                  className="w-full px-3 py-1.5 bg-white border border-red-300 rounded-lg text-xs text-slate-800 focus:ring-2 focus:ring-red-400"
-                                />
-                              </div>
-
-                              {/* Notice: Requirement 3 — Action plan and preventive measures are entered when fixing/resolving the defect */}
-                              <div className="p-2.5 bg-amber-50 border border-amber-200/80 rounded-xl text-[11px] text-amber-900 flex items-start gap-2">
-                                <Sparkles className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                                <div>
-                                  <span className="font-bold text-amber-950">
-                                    {language === 'th' ? 'แนวทางแก้ไข & มาตรการป้องกัน:' : 'Action Plan / Preventive Measures:'}
-                                  </span>
-                                  <p className="text-[11px] text-amber-800 mt-0.5 leading-relaxed">
-                                    {language === 'th'
-                                      ? 'จะระบุโดยผู้รับผิดชอบเมื่อทำการแก้ไขปัญหาหน้างาน (พร้อมแนบรูปภาพหลังแก้ไข After Fix ในหน้ารายการข้อผิดปกติ)'
-                                      : 'To be filled by the responsible person during corrective action with an After-Fix photo.'}
-                                  </p>
-                                </div>
-                              </div>
-
-                              {/* ผู้รับผิดชอบ: แผนก > userในแผนก */}
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
-                                {/* 1. แผนกของผู้รับผิดชอบ */}
-                                <div>
-                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1 flex items-center gap-1">
-                                    <Building2 className="w-3 h-3 text-[#F37021]" />
-                                    <span>{language === 'en' ? 'Responsible Dept' : 'แผนกผู้รับผิดชอบ'} *</span>
-                                  </label>
-                                  <select
-                                    value={item.responsibleDept || departmentCode}
-                                    onChange={(e) => {
-                                      const newDept = e.target.value;
-                                      handleItemFieldChange(itemIndex, 'responsibleDept', newDept);
-                                      const deptUsers = usersDirectory.filter((u) => u.department === newDept);
-                                      if (deptUsers.length > 0) {
-                                        handleItemFieldChange(itemIndex, 'responsiblePerson', `${deptUsers[0].first_name} ${deptUsers[0].last_name}`);
-                                        handleItemFieldChange(itemIndex, 'isCustomResponsible', false);
-                                      } else {
-                                        handleItemFieldChange(itemIndex, 'responsiblePerson', '');
-                                      }
-                                    }}
-                                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-[#F37021]"
-                                  >
-                                    <option value="MOLD">Molding (แผนกฉีดขึ้นรูป)</option>
-                                    <option value="MM">Mold Maintenance (แผนกซ่อมบำรุงแม่พิมพ์)</option>
-                                    <option value="FACILITY">Facility (สาธารณูปโภค)</option>
-                                    <option value="ASSY">Assembly (แผนกประกอบ)</option>
-                                    <option value="WH">Warehouse (คลังสินค้า)</option>
-                                    <option value="QC">QC (ควบคุมคุณภาพ)</option>
-                                    <option value="STAMPING">Stamping (ปั๊มขึ้นรูป)</option>
-                                    <option value="TOOL">Toll Room (แม่พิมพ์/เครื่องมือ)</option>
-                                    <option value="SAFETY">Safety / ความปลอดภัย (EHS)</option>
-                                  </select>
-                                </div>
-
-                                {/* 2. ผู้รับผิดชอบ (User ในแผนก) */}
-                                <div>
-                                  <div className="flex items-center justify-between mb-1">
-                                    <label className="text-[11px] font-semibold text-slate-700 flex items-center gap-1">
-                                      <User className="w-3 h-3 text-[#F37021]" />
-                                      <span>{language === 'en' ? 'Responsible User' : 'ผู้รับผิดชอบ (User ในแผนก)'} *</span>
-                                    </label>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const nextCustom = !item.isCustomResponsible;
-                                        handleItemFieldChange(itemIndex, 'isCustomResponsible', nextCustom);
-                                        if (nextCustom) handleItemFieldChange(itemIndex, 'responsiblePerson', '');
-                                      }}
-                                      className="text-[10px] text-[#F37021] hover:text-[#DE5F14] underline font-medium"
-                                    >
-                                      {item.isCustomResponsible
-                                        ? (language === 'en' ? '← Select from list' : '← เลือกจากรายชื่อ')
-                                        : (language === 'en' ? '✏️ Type custom' : '✏️ ระบุชื่ออื่น')}
-                                    </button>
-                                  </div>
-
-                                  {item.isCustomResponsible ? (
-                                    <input
-                                      type="text"
-                                      value={item.responsiblePerson}
-                                      onChange={(e) => handleItemFieldChange(itemIndex, 'responsiblePerson', e.target.value)}
-                                      placeholder={language === 'en' ? 'Type contractor / external name...' : 'ระบุชื่อพนักงาน หรือผู้รับเหมา...'}
-                                      className="w-full px-3 py-1.5 bg-white border border-amber-300 rounded-lg text-xs text-slate-800 focus:ring-2 focus:ring-amber-400"
-                                    />
-                                  ) : (
-                                    <select
-                                      value={item.responsiblePerson}
-                                      onChange={(e) => {
-                                        if (e.target.value === '__custom__') {
-                                          handleItemFieldChange(itemIndex, 'isCustomResponsible', true);
-                                          handleItemFieldChange(itemIndex, 'responsiblePerson', '');
-                                        } else {
-                                          handleItemFieldChange(itemIndex, 'responsiblePerson', e.target.value);
-                                        }
-                                      }}
-                                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-[#F37021]"
-                                    >
-                                      <option value="">{language === 'en' ? '-- Select User in Dept --' : '-- เลือกผู้รับผิดชอบในแผนก --'}</option>
-                                      {usersDirectory
-                                        .filter((u) => u.department === (item.responsibleDept || departmentCode))
-                                        .map((u) => (
-                                          <option key={u.id} value={`${u.first_name} ${u.last_name}`}>
-                                            {u.first_name} {u.last_name} (@{u.username}) {u.position ? `— ${u.position}` : ''}
-                                          </option>
-                                        ))}
-                                      {usersDirectory.filter((u) => u.department === (item.responsibleDept || departmentCode)).length === 0 && (
-                                        <option value="" disabled>
-                                          {language === 'en' ? '(No users registered in this dept)' : '(ยังไม่มี User ลงทะเบียนในแผนกนี้)'}
-                                        </option>
-                                      )}
-                                      <option value="__custom__">
-                                        {language === 'en' ? '✏️ Specify other / external person...' : '✏️ ระบุชื่ออื่น / ผู้รับเหมา...'}
-                                      </option>
-                                    </select>
-                                  )}
-                                </div>
-                              </div>
-
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-                                <div>
-                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                                    {t.dueDate}
-                                  </label>
-                                  <input
-                                    type="date"
-                                    value={item.dueDate}
-                                    onChange={(e) => handleItemFieldChange(itemIndex, 'dueDate', e.target.value)}
-                                    className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-800"
-                                  />
-                                </div>
-
-                                {/* Photo Upload Button for Cloudflare R2 */}
-                                <div>
-                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                                    {t.attachPhoto}
-                                  </label>
-                                  {item.imageUrl ? (
-                                    <div className="flex items-center gap-2 p-1.5 bg-white border border-emerald-300 rounded-lg">
-                                      <img
-                                        src={normalizeImageUrl(item.imageUrl)}
-                                        alt="Defect"
-                                        className="w-10 h-10 object-cover rounded shadow-sm"
-                                      />
-                                      <div className="flex-1 truncate">
-                                        <div className="text-[11px] font-bold text-emerald-700 flex items-center gap-1">
-                                          <Check className="w-3 h-3" />
-                                          <span>{t.photoUploaded}</span>
-                                        </div>
-                                        <a
-                                          href={normalizeImageUrl(item.imageUrl)}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          className="text-[10px] text-[#F37021] hover:underline block truncate"
-                                        >
-                                          {item.imageUrl}
-                                        </a>
-                                      </div>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleRemovePhoto(itemIndex)}
-                                        className="p-1 rounded text-red-500 hover:bg-red-50"
-                                        title={t.removePhoto}
-                                      >
-                                        <Trash2 className="w-4 h-4" />
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <label className="flex items-center justify-center gap-2 px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer shadow-sm transition">
-                                      <Camera className="w-4 h-4 text-[#F37021]" />
-                                      <span>
-                                        {item.uploadingImage
-                                          ? (language === 'en' ? 'Uploading to Cloudflare R2...' : 'กำลังอัปโหลดไปยัง Cloudflare R2...')
-                                          : t.takePhoto}
-                                      </span>
-                                      <input
-                                        type="file"
-                                        accept="image/*"
-                                        capture="environment"
-                                        className="hidden"
-                                        disabled={item.uploadingImage}
-                                        onChange={(e) => {
-                                          const file = e.target.files?.[0];
-                                          if (file) handlePhotoUpload(itemIndex, file);
-                                        }}
-                                      />
-                                    </label>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
+                  <div className="space-y-6">
+                    {renderCategoryCards(recheckCategorizedItems, 'recheck')}
                   </div>
                 </div>
-              ))
+              </div>
+            ) : (
+              renderCategoryCards(ownCategorizedItems, 'layer1')
             )}
           </div>
 

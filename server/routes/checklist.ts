@@ -9,7 +9,38 @@ const router = Router();
 router.get('/templates/:deptCode', (req, res: Response) => {
   try {
     const { deptCode } = req.params;
-    const { layer } = req.query;
+    const { layer, includeLayer1 } = req.query;
+    const layerStr = typeof layer === 'string' ? layer : '';
+    const shouldIncludeLayer1Recheck =
+      (layerStr === 'Layer 2' || layerStr === 'Layer 3') && includeLayer1 !== 'false';
+
+    const buildTemplatesList = (allRows: any[]) => {
+      if (!layerStr) return allRows;
+      if (!shouldIncludeLayer1Recheck) {
+        return allRows.filter((it) => it.layer === layerStr);
+      }
+
+      const ownItems = allRows
+        .filter((it) => it.layer === layerStr)
+        .map((it) => ({ ...it, source_layer: it.layer, is_recheck: false }));
+
+      const seenIds = new Set(ownItems.map((it) => it.id));
+      const seenQuestions = new Set(
+        ownItems.map((it) => String(it.question_th || '').trim().toLowerCase()).filter(Boolean)
+      );
+
+      const layer1Items = allRows
+        .filter((it) => it.layer === 'Layer 1')
+        .filter((it) => {
+          if (seenIds.has(it.id)) return false;
+          const normQ = String(it.question_th || '').trim().toLowerCase();
+          if (normQ && seenQuestions.has(normQ)) return false;
+          return true;
+        })
+        .map((it) => ({ ...it, source_layer: 'Layer 1', is_recheck: true }));
+
+      return [...ownItems, ...layer1Items];
+    };
 
     let sql = `
       SELECT id, department_code, layer, category, subcategory, method, item_order, question_th, question_en, row_in_excel
@@ -18,16 +49,19 @@ router.get('/templates/:deptCode', (req, res: Response) => {
     `;
     const params: any[] = [deptCode.toUpperCase()];
 
-    if (layer) {
+    if (layerStr && !shouldIncludeLayer1Recheck) {
       sql += ' AND layer = ?';
-      params.push(layer);
+      params.push(layerStr);
+    } else if (shouldIncludeLayer1Recheck) {
+      sql += " AND layer IN (?, 'Layer 1')";
+      params.push(layerStr);
     }
 
     sql += " ORDER BY CASE layer WHEN 'Layer 1' THEN 1 WHEN 'Layer 2' THEN 2 WHEN 'Layer 3' THEN 3 ELSE 4 END, row_in_excel ASC, item_order ASC";
 
-    let items = db.prepare(sql).all(...params);
+    let rawItems = db.prepare(sql).all(...params);
 
-    if (items.length === 0 && (deptCode.toUpperCase() === 'MM' || deptCode.toUpperCase() === 'MOLD')) {
+    if (rawItems.length === 0 && (deptCode.toUpperCase() === 'MM' || deptCode.toUpperCase() === 'MOLD')) {
       try {
         const masterPath = path.resolve(process.cwd(), 'master_sbop_questions.json');
         if (fs.existsSync(masterPath)) {
@@ -51,13 +85,15 @@ router.get('/templates/:deptCode', (req, res: Response) => {
                 it.row_in_excel || null
               );
             }
-            items = db.prepare(sql).all(...params);
+            rawItems = db.prepare(sql).all(...params);
           }
         }
       } catch (seedErr) {
         console.error('Error auto-seeding templates for ' + deptCode, seedErr);
       }
     }
+
+    const items = buildTemplatesList(rawItems as any[]);
 
     // Group items by Layer and then Category for structured display
     const grouped: Record<string, Record<string, any[]>> = {};

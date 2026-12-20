@@ -906,6 +906,37 @@ export default {
     if (url.pathname.startsWith('/api/checklist/templates/') && request.method === 'GET') {
       const deptCode = url.pathname.split('/')[4]?.toUpperCase() || 'MOLD';
       const layer = url.searchParams.get('layer');
+      const includeLayer1Param = url.searchParams.get('includeLayer1');
+      const shouldIncludeLayer1Recheck =
+        (layer === 'Layer 2' || layer === 'Layer 3') && includeLayer1Param !== 'false';
+
+      const buildTemplatesList = (allRows: any[]) => {
+        if (!layer) return allRows;
+        if (!shouldIncludeLayer1Recheck) {
+          return allRows.filter((it) => it.layer === layer);
+        }
+
+        const ownItems = allRows
+          .filter((it) => it.layer === layer)
+          .map((it) => ({ ...it, source_layer: it.layer, is_recheck: false }));
+
+        const seenIds = new Set(ownItems.map((it) => it.id));
+        const seenQuestions = new Set(
+          ownItems.map((it) => String(it.question_th || '').trim().toLowerCase()).filter(Boolean)
+        );
+
+        const layer1Items = allRows
+          .filter((it) => it.layer === 'Layer 1')
+          .filter((it) => {
+            if (seenIds.has(it.id)) return false;
+            const normQ = String(it.question_th || '').trim().toLowerCase();
+            if (normQ && seenQuestions.has(normQ)) return false;
+            return true;
+          })
+          .map((it) => ({ ...it, source_layer: 'Layer 1', is_recheck: true }));
+
+        return [...ownItems, ...layer1Items];
+      };
 
       let sql = `
         SELECT id, department_code, layer, category, subcategory, method, item_order, question_th, question_en, row_in_excel
@@ -914,17 +945,20 @@ export default {
       `;
       const params: any[] = [deptCode];
 
-      if (layer) {
+      if (layer && !shouldIncludeLayer1Recheck) {
         sql += ' AND layer = ?';
+        params.push(layer);
+      } else if (shouldIncludeLayer1Recheck) {
+        sql += " AND layer IN (?, 'Layer 1')";
         params.push(layer);
       }
 
       sql += " ORDER BY CASE layer WHEN 'Layer 1' THEN 1 WHEN 'Layer 2' THEN 2 WHEN 'Layer 3' THEN 3 ELSE 4 END, row_in_excel ASC, item_order ASC";
 
-      let results = (await env.DB.prepare(sql).bind(...params).all()).results || [];
+      let rawResults = (await env.DB.prepare(sql).bind(...params).all()).results || [];
 
       // Auto-fallback and background D1 seed if empty for MM or MOLD
-      if (results.length === 0 && (deptCode === 'MM' || deptCode === 'MOLD')) {
+      if (rawResults.length === 0 && (deptCode === 'MM' || deptCode === 'MOLD')) {
         const defaultList = deptCode === 'MM' ? MM_CHECKLIST_QUESTIONS : MOLD_CHECKLIST_QUESTIONS;
         try {
           const insertStmt = env.DB.prepare(`
@@ -939,8 +973,10 @@ export default {
           console.error('Batch prep error:', e);
         }
 
-        results = layer ? (defaultList.filter((it) => it.layer === layer) as any[]) : (defaultList as any[]);
+        rawResults = defaultList as any[];
       }
+
+      const results = buildTemplatesList(rawResults as any[]);
 
       const grouped: Record<string, Record<string, any[]>> = {};
       for (const item of results as any[]) {
@@ -951,10 +987,11 @@ export default {
         item.subcategory_en = subcategoryTranslationsEn[item.subcategory?.trim()] || item.subcategory;
         item.method_en = methodTranslationsEn[item.method?.trim()] || item.method;
 
-        if (!grouped[item.layer]) grouped[item.layer] = {};
+        const groupLayerKey = item.layer;
+        if (!grouped[groupLayerKey]) grouped[groupLayerKey] = {};
         const cat = item.category || 'General';
-        if (!grouped[item.layer][cat]) grouped[item.layer][cat] = [];
-        grouped[item.layer][cat].push(item);
+        if (!grouped[groupLayerKey][cat]) grouped[groupLayerKey][cat] = [];
+        grouped[groupLayerKey][cat].push(item);
       }
 
       return jsonResponse({
@@ -1555,7 +1592,7 @@ export default {
 
         const inspectionId = insResult.meta?.last_row_id;
 
-        // Batch insert items
+        // Batch insert items (chunked safely for D1)
         const itemStmts = [];
         const defectItems: any[] = [];
         for (const row of items) {
@@ -1569,7 +1606,7 @@ export default {
             `).bind(
               inspectionId,
               row.templateItemId || null,
-              row.layer || layer,
+              layer,
               row.category || 'General',
               row.subcategory || null,
               row.question,
@@ -1586,8 +1623,9 @@ export default {
           if (row.result === 'NO') defectItems.push(row);
         }
 
-        if (itemStmts.length > 0) {
-          await env.DB.batch(itemStmts);
+        const chunkSize = 45;
+        for (let idx = 0; idx < itemStmts.length; idx += chunkSize) {
+          await env.DB.batch(itemStmts.slice(idx, idx + chunkSize));
         }
 
         // Layer 2/3 updating prior Layer 1 answers

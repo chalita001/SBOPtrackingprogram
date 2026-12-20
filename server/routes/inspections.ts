@@ -360,7 +360,7 @@ router.post('/', async (req: AuthRequest, res: Response) => {
         insertItem.run(
           inspectionId,
           row.templateItemId || null,
-          row.layer || layer,
+          layer,
           row.category || 'General',
           row.subcategory || null,
           row.question,
